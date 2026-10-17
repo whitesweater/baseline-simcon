@@ -15,6 +15,7 @@ FORCE_SINGLE_GPU=0
 PER_DEVICE_BATCH_OVERRIDE=""
 GRAD_ACC_OVERRIDE=""
 NUM_EPOCHS_OVERRIDE=""
+MAX_STEPS_OVERRIDE=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --sircl)
@@ -49,6 +50,14 @@ while [[ $# -gt 0 ]]; do
       NUM_EPOCHS_OVERRIDE="$2"
       shift 2
       ;;
+    --max-steps)
+      if [[ $# -lt 2 ]]; then
+        echo "Error: --max-steps requires an integer value"
+        exit 1
+      fi
+      MAX_STEPS_OVERRIDE="$2"
+      shift 2
+      ;;
     --variant)
       if [[ $# -lt 2 ]]; then
         echo "Error: --variant requires a value: simcon or simcon_sircl"
@@ -59,13 +68,17 @@ while [[ $# -gt 0 ]]; do
       ;;
     *)
       echo "Unknown option: $1"
-      echo "Usage: $0 [--sircl] [--single-gpu] [--per-device-batch N] [--grad-acc N] [--epochs N] [--variant simcon|simcon_sircl]"
+      echo "Usage: $0 [--sircl] [--single-gpu] [--per-device-batch N] [--grad-acc N] [--epochs N] [--max-steps N] [--variant simcon|simcon_sircl]"
       exit 1
       ;;
   esac
 done
 
-bash "${SCRIPT_DIR}/prepare_assets.sh" --models llama1b --force-datasets
+if [[ "${CODI_PREPARE_ASSETS:-1}" == "0" ]]; then
+  echo "[assets] skipping prepare_assets.sh because CODI_PREPARE_ASSETS=0"
+else
+  bash "${SCRIPT_DIR}/prepare_assets.sh" --models llama1b --force-datasets
+fi
 
 export CODI_SAVE_DIR="${CODI_MULTIMODEL_SAVE_DIR}"
 export CODI_RESULT_DIR="${CODI_MULTIMODEL_RESULT_DIR}"
@@ -79,7 +92,11 @@ SIRCL_MASTER_PORT="${CODI_SIRCL_MASTER_PORT:-22502}"
 MODEL_PATH="${CODI_MM_LLAMA1B_PATH}"
 MODEL_NAME="${MODEL_PATH##*/}"
 EXPT_PREFIX="${CODI_MULTIMODEL_TAG}_gsm8k_llama1b"
-SEED=11
+EXPT_SUFFIX="${CODI_EXPT_SUFFIX:-}"
+if [[ -n "${EXPT_SUFFIX}" && "${EXPT_SUFFIX}" != _* ]]; then
+  EXPT_SUFFIX="_${EXPT_SUFFIX}"
+fi
+SEED="${CODI_SEED:-11}"
 MODEL_MAX_LENGTH=512
 PER_DEVICE_BATCH_DEFAULT=32
 GRAD_ACC_DEFAULT=4
@@ -205,7 +222,7 @@ run_variant() {
   local variant_name="$1"
   local use_trajectory="$2"
   local master_port="$3"
-  local expt_name="${EXPT_PREFIX}_${variant_name}"
+  local expt_name="${EXPT_PREFIX}_${variant_name}${EXPT_SUFFIX}"
   local checkpoint_root="${CODI_SAVE_DIR}/${expt_name}/${MODEL_NAME}/ep_${NUM_EPOCHS}/lr_${LEARNING_RATE}/seed_${SEED}"
   local sweep_result_dir="${CODI_MULTIMODEL_RESULT_DIR}/checkpoint_sweeps/${expt_name}/${MODEL_NAME}/ep_${NUM_EPOCHS}/lr_${LEARNING_RATE}/seed_${SEED}"
   local -a train_cmd=(
@@ -234,6 +251,10 @@ run_variant() {
     --lora_init
     --save_strategy "${SAVE_STRATEGY}"
   )
+
+  if [[ -n "${MAX_STEPS_OVERRIDE}" ]]; then
+    train_cmd+=(--max_steps "${MAX_STEPS_OVERRIDE}")
+  fi
 
   if [[ "${SAVE_STRATEGY}" == "steps" ]]; then
     train_cmd+=(--save_steps "${SAVE_STEPS}")

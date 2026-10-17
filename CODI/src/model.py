@@ -1,5 +1,6 @@
 import transformers
 from transformers import AutoModelForCausalLM, AutoTokenizer, AutoConfig, GPTNeoXForCausalLM
+import logging
 import os
 import torch
 import torch.nn as nn
@@ -20,6 +21,7 @@ import random
 import copy
 from torch.amp import autocast
 from typing import List, Sequence, Iterable, Union, Optional
+from src.quadratic_center_loss import QuadraticCenterLoss
 from src.trajectory_consistency import TrajectoryConsistencyLoss
 from src.trajectory_acceleration import TrajectoryAccelerationLoss
 from src.trajectory_action import TrajectoryActionLoss
@@ -133,6 +135,7 @@ class TrainingArguments(transformers.TrainingArguments):
     print_loss: bool = field(default=False)
     max_token_num: int = field(default=1000, metadata={"help": "Limit the longest data to avoid OOM."})
     use_trajectory_consistency: bool = field(default=False, metadata={"help": "Use trajectory consistency loss based on Fréchet mean."})
+    trajectory_loss_type: str = field(default="sircl", metadata={"help": "Trajectory center loss type: 'sircl', 'linear_center', or 'quadratic_center'."})
     trajectory_space_type: str = field(default="euclidean", metadata={"help": "Space type for trajectory consistency: 'euclidean' or 'hyperbolic'."})
     trajectory_radius_threshold: float = field(default=2.0, metadata={"help": "Radius threshold for trajectory consistency loss."})
     trajectory_loss_factor: float = field(default=0.1, metadata={"help": "A multiplier of the trajectory consistency loss."})
@@ -375,6 +378,21 @@ class CODI(torch.nn.Module):
         self.model_args = model_args
         self.training_args = training_args
         self.model_name = model_args.model_name_or_path
+        uniform_decoder_steps = os.environ.get(
+            "CODI_FSDP_UNIFORM_DECODER_STEPS", "0"
+        ).strip()
+        if uniform_decoder_steps not in {"0", "1"}:
+            raise ValueError("CODI_FSDP_UNIFORM_DECODER_STEPS must be 0 or 1")
+        self.fsdp_uniform_decoder_steps = uniform_decoder_steps == "1"
+        if self.fsdp_uniform_decoder_steps and not model_args.use_decoder:
+            raise ValueError(
+                "CODI_FSDP_UNIFORM_DECODER_STEPS=1 requires use_decoder=True"
+            )
+        if self.fsdp_uniform_decoder_steps:
+            logging.warning(
+                "FSDP decoder-step participation is uniform: empty-label "
+                "steps execute with a logits-connected zero loss."
+            )
         # import pdb; pdb.set_trace()
         model_wrapper_class = AutoModelForCausalLM 
         if model_args.full_precision:
@@ -499,13 +517,36 @@ class CODI(torch.nn.Module):
 
         # Trajectory Consistency Loss
         self.use_trajectory_consistency = training_args.use_trajectory_consistency
+        self.trajectory_loss_type = training_args.trajectory_loss_type.lower()
         self.trajectory_loss_factor = training_args.trajectory_loss_factor
-        if self.use_trajectory_consistency:
-            self.trajectory_consistency_loss = TrajectoryConsistencyLoss(
-                space_type=training_args.trajectory_space_type,
-                radius_threshold=training_args.trajectory_radius_threshold,
-                curvature=training_args.trajectory_curvature
+        valid_trajectory_loss_types = {
+            "sircl",
+            "linear_center",
+            "quadratic_center",
+        }
+        if self.trajectory_loss_type not in valid_trajectory_loss_types:
+            raise ValueError(
+                "trajectory_loss_type must be one of "
+                f"{sorted(valid_trajectory_loss_types)}, got "
+                f"{training_args.trajectory_loss_type!r}"
             )
+        if self.use_trajectory_consistency:
+            if self.trajectory_loss_type == "quadratic_center":
+                self.trajectory_consistency_loss = QuadraticCenterLoss(
+                    space_type=training_args.trajectory_space_type,
+                    curvature=training_args.trajectory_curvature,
+                )
+            else:
+                radius_threshold = (
+                    0.0
+                    if self.trajectory_loss_type == "linear_center"
+                    else training_args.trajectory_radius_threshold
+                )
+                self.trajectory_consistency_loss = TrajectoryConsistencyLoss(
+                    space_type=training_args.trajectory_space_type,
+                    radius_threshold=radius_threshold,
+                    curvature=training_args.trajectory_curvature,
+                )
 
         # Trajectory Acceleration Loss (Second-Order Smoothness)
         self.use_trajectory_acceleration = training_args.use_trajectory_acceleration
@@ -735,7 +776,8 @@ class CODI(torch.nn.Module):
                 explain_embds = self.pj_in(explain_embds)
 
 
-            if (explain_labels != -100).sum() == 0:
+            has_explain_labels = bool((explain_labels != -100).any().item())
+            if not has_explain_labels and not self.fsdp_uniform_decoder_steps:
                 explain_loss_total += 0.0
             else:
                 
@@ -763,8 +805,19 @@ class CODI(torch.nn.Module):
                 shift_explain_labels = explain_labels[..., 1:].contiguous()
                 shift_explain_labels = shift_explain_labels.view(-1)
                         
-                if (shift_explain_labels != -100).sum() == 0:
-                    explain_loss = torch.tensor(0.0, device=shift_explain_logits.device)
+                valid_explain_labels = (shift_explain_labels != -100).sum()
+                if valid_explain_labels.item() == 0:
+                    if self.fsdp_uniform_decoder_steps:
+                        explain_loss = F.cross_entropy(
+                            shift_explain_logits,
+                            shift_explain_labels,
+                            ignore_index=-100,
+                            reduction="sum",
+                        ) / valid_explain_labels.clamp_min(1)
+                    else:
+                        explain_loss = torch.tensor(
+                            0.0, device=shift_explain_logits.device
+                        )
                 else:    
                     explain_loss = self.loss_fct(shift_explain_logits, shift_explain_labels)
                     effective_steps_cnt += 1
@@ -877,7 +930,11 @@ class CODI(torch.nn.Module):
                         explain_embds = self.pj_in(explain_embds)
 
                     forward_idx += 1
-                    if (explain_labels != -100).sum() == 0:
+                    has_explain_labels = bool((explain_labels != -100).any().item())
+                    if (
+                        not has_explain_labels
+                        and not self.fsdp_uniform_decoder_steps
+                    ):
                         explain_loss_total += 0.0
                     else:
                         with autocast("cuda",dtype=torch.bfloat16):
@@ -901,8 +958,21 @@ class CODI(torch.nn.Module):
 
                         shift_explain_labels = explain_labels[..., 1:].contiguous()
                         shift_explain_labels = shift_explain_labels.view(-1)
-                        if (shift_explain_labels != -100).sum() == 0:
-                            explain_loss = torch.tensor(0.0, device=shift_explain_logits.device)
+                        valid_explain_labels = (
+                            shift_explain_labels != -100
+                        ).sum()
+                        if valid_explain_labels.item() == 0:
+                            if self.fsdp_uniform_decoder_steps:
+                                explain_loss = F.cross_entropy(
+                                    shift_explain_logits,
+                                    shift_explain_labels,
+                                    ignore_index=-100,
+                                    reduction="sum",
+                                ) / valid_explain_labels.clamp_min(1)
+                            else:
+                                explain_loss = torch.tensor(
+                                    0.0, device=shift_explain_logits.device
+                                )
                         else:    
                             explain_loss = self.loss_fct(shift_explain_logits, shift_explain_labels)
                             effective_steps_cnt += 1
@@ -981,7 +1051,8 @@ class CODI(torch.nn.Module):
             if self.print_loss and (step == 0 or step % 100 == 0):
                 print(f"\n[Trajectory] Device: {latent_embeddings_tensor.device}, "
                         f"Shape: {latent_embeddings_tensor.shape}, "
-                        f"Space: {self.training_args.trajectory_space_type}")
+                        f"Space: {self.training_args.trajectory_space_type}, "
+                        f"Loss type: {self.trajectory_loss_type}")
 
             trajectory_loss_total = self.trajectory_consistency_loss(latent_embeddings_tensor)
             trajectory_loss_total *= self.trajectory_loss_factor

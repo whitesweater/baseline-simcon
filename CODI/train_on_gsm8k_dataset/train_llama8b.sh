@@ -65,7 +65,11 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-bash "${SCRIPT_DIR}/prepare_assets.sh" --models llama8b --force-datasets
+if [[ "${CODI_SKIP_PREPARE_ASSETS:-0}" == "1" ]]; then
+  echo "[skip] asset preparation disabled by CODI_SKIP_PREPARE_ASSETS=1"
+else
+  bash "${SCRIPT_DIR}/prepare_assets.sh" --models llama8b --force-datasets
+fi
 
 export CODI_SAVE_DIR="${CODI_MULTIMODEL_SAVE_DIR}"
 export CODI_RESULT_DIR="${CODI_MULTIMODEL_RESULT_DIR}"
@@ -74,6 +78,9 @@ export CODI_CACHE_DIR="${CODI_MULTIMODEL_CACHE_DIR}"
 NNODES="${CODI_TRAIN_NNODES:-1}"
 NPROC_PER_NODE="${CODI_TRAIN_NPROC_PER_NODE:-4}"
 TARGET_NPROC_PER_NODE="${CODI_TARGET_NPROC_PER_NODE:-4}"
+TARGET_WORLD_SIZE="${CODI_TARGET_WORLD_SIZE:-${TARGET_NPROC_PER_NODE}}"
+NODE_RANK="${CODI_TRAIN_NODE_RANK:-0}"
+MASTER_ADDR="${MASTER_ADDR:-127.0.0.1}"
 BASE_MASTER_PORT="${MASTER_PORT:-22505}"
 SIRCL_MASTER_PORT="${CODI_SIRCL_MASTER_PORT:-22506}"
 MODEL_PATH="${CODI_MM_LLAMA8B_PATH}"
@@ -103,13 +110,16 @@ SIRCL_SPACE_TYPE="${CODI_SIRCL_SPACE_TYPE:-euclidean}"
 SIRCL_RADIUS_THRESHOLD="${CODI_SIRCL_RADIUS_THRESHOLD:-2}"
 SIRCL_LOSS_FACTOR="${CODI_SIRCL_LOSS_FACTOR:-0.1}"
 DDP_FIND_UNUSED_PARAMETERS=False
+FSDP_MODE="${CODI_FSDP:-}"
+FSDP_CONFIG="${CODI_FSDP_CONFIG:-}"
+MAX_STEPS="${CODI_MAX_STEPS:-}"
 
 if [[ "${FORCE_SINGLE_GPU}" == "1" ]]; then
   NPROC_PER_NODE=1
 fi
 
-if (( TARGET_NPROC_PER_NODE <= 0 || NPROC_PER_NODE <= 0 )); then
-  echo "Invalid GPU config: TARGET_NPROC_PER_NODE=${TARGET_NPROC_PER_NODE}, NPROC_PER_NODE=${NPROC_PER_NODE}"
+if (( NNODES <= 0 || TARGET_WORLD_SIZE <= 0 || NPROC_PER_NODE <= 0 || NODE_RANK < 0 || NODE_RANK >= NNODES )); then
+  echo "Invalid distributed config: NNODES=${NNODES}, NODE_RANK=${NODE_RANK}, NPROC_PER_NODE=${NPROC_PER_NODE}, TARGET_WORLD_SIZE=${TARGET_WORLD_SIZE}"
   exit 1
 fi
 
@@ -123,13 +133,30 @@ if (( MAX_TOKEN_NUM <= 0 )); then
   exit 1
 fi
 
-if (( TARGET_NPROC_PER_NODE % NPROC_PER_NODE != 0 )); then
-  echo "Current setup is unsupported because TARGET_NPROC_PER_NODE (${TARGET_NPROC_PER_NODE}) is not divisible by NPROC_PER_NODE (${NPROC_PER_NODE})"
+if [[ -n "${FSDP_CONFIG}" && -z "${FSDP_MODE}" ]]; then
+  echo "CODI_FSDP_CONFIG is set but CODI_FSDP is empty"
   exit 1
 fi
 
-GRAD_ACC_EFFECTIVE=$((GRAD_ACC * TARGET_NPROC_PER_NODE / NPROC_PER_NODE))
-GLOBAL_BATCH_EFFECTIVE=$((PER_DEVICE_BATCH * NPROC_PER_NODE * GRAD_ACC_EFFECTIVE))
+if [[ -n "${FSDP_CONFIG}" && ! -f "${FSDP_CONFIG}" ]]; then
+  echo "FSDP config does not exist: ${FSDP_CONFIG}"
+  exit 1
+fi
+
+if [[ -n "${MAX_STEPS}" && ! "${MAX_STEPS}" =~ ^[1-9][0-9]*$ ]]; then
+  echo "CODI_MAX_STEPS must be a positive integer, got: ${MAX_STEPS}"
+  exit 1
+fi
+
+WORLD_SIZE=$((NNODES * NPROC_PER_NODE))
+
+if (( TARGET_WORLD_SIZE % WORLD_SIZE != 0 )); then
+  echo "Current setup is unsupported because TARGET_WORLD_SIZE (${TARGET_WORLD_SIZE}) is not divisible by WORLD_SIZE (${WORLD_SIZE})"
+  exit 1
+fi
+
+GRAD_ACC_EFFECTIVE=$((GRAD_ACC * TARGET_WORLD_SIZE / WORLD_SIZE))
+GLOBAL_BATCH_EFFECTIVE=$((PER_DEVICE_BATCH * WORLD_SIZE * GRAD_ACC_EFFECTIVE))
 
 if [[ ! -f "${MODEL_PATH}/config.json" ]]; then
   echo "Model path is not ready: ${MODEL_PATH}"
@@ -218,6 +245,8 @@ run_variant() {
   local -a train_cmd=(
     torchrun
     --nnodes "${NNODES}"
+    --node_rank "${NODE_RANK}"
+    --master_addr "${MASTER_ADDR}"
     --master_port "${master_port}"
     --nproc_per_node "${NPROC_PER_NODE}"
     "${CODI_DIR}/train.py"
@@ -283,6 +312,17 @@ run_variant() {
     )
   fi
 
+  if [[ -n "${FSDP_MODE}" ]]; then
+    train_cmd+=(--fsdp "${FSDP_MODE}")
+    if [[ -n "${FSDP_CONFIG}" ]]; then
+      train_cmd+=(--fsdp_config "${FSDP_CONFIG}")
+    fi
+  fi
+
+  if [[ -n "${MAX_STEPS}" ]]; then
+    train_cmd+=(--max_steps "${MAX_STEPS}")
+  fi
+
   echo "=================================================================="
   echo "Variant               : ${variant_name}"
   echo "Stage root            : ${CODI_MULTIMODEL_ROOT}"
@@ -292,7 +332,10 @@ run_variant() {
   echo "Cache dir             : ${CODI_CACHE_DIR}"
   echo "Expt name             : ${expt_name}"
   echo "GPUs/node             : ${NPROC_PER_NODE}"
-  echo "Reference GPUs/node   : ${TARGET_NPROC_PER_NODE}"
+  echo "Nodes                 : ${NNODES}"
+  echo "Node rank             : ${NODE_RANK}"
+  echo "World size            : ${WORLD_SIZE}"
+  echo "Reference world size  : ${TARGET_WORLD_SIZE}"
   echo "Per-device batch      : ${PER_DEVICE_BATCH}"
   echo "Grad accum (base)     : ${GRAD_ACC}"
   echo "Grad accum (effective): ${GRAD_ACC_EFFECTIVE}"
@@ -303,6 +346,9 @@ run_variant() {
   echo "Use decoder           : True"
   echo "Use trajectory        : ${use_trajectory}"
   echo "DDP find unused       : ${DDP_FIND_UNUSED_PARAMETERS}"
+  echo "FSDP                   : ${FSDP_MODE:-disabled}"
+  echo "FSDP config            : ${FSDP_CONFIG:-<none>}"
+  echo "Max steps override     : ${MAX_STEPS:-<none>}"
   echo "Max token num         : ${MAX_TOKEN_NUM}"
   echo "Save strategy         : ${SAVE_STRATEGY}"
   echo "Save total limit      : ${SAVE_TOTAL_LIMIT}"
