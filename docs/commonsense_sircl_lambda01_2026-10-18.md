@@ -40,3 +40,9 @@ SIM-CoT 基线结果位于 `commonsense_llama1b_simcot_latent_budget_v1/results_
 2026-10-18 01:56（Asia/Shanghai）已启动两组 lambda=0.1 训练：A07 位于 a800_4_4、主 PID 7783；A08 位于 a800_4_1、主 PID 7780；独立监控位于 a800_4_4、PID 7820。实际配置已核对为 lambda=0.1、SIRCL=True、R=6/10、12 epoch、seed 11、两卡且 global batch 128。两组均已推进实际优化器步骤；基线 A05/A06 没有新运行目录。
 
 SIM-CoT 系列已有长 token 结果的完整索引见 [CommonsenseQA SIM-CoT 长 token 专表](commonsenseqa_simcot_long_token_results.md)。
+
+## 2026-10-18 02:52 巡检：T16 已完成
+
+CODI+SIRCL T16、lambda=0.1、R=6、seed 11、12 epoch 已完成并核验保存 epoch 12 / step 696 的权重和全部评测产物：**863/1221，70.68%**。同预算的 lambda=0.05 为 808/1221（66.18%），CODI 基线为 816/1221（66.83%）；本 seed 分别提高 4.50 和 3.85 个百分点。T32 的 lambda=0.1 仍在训练。
+
+统一的实时结果表位于半径搜索实验树 `monitor/all_completed_results.csv` 与 `monitor/COMPLETED_RESULTS.md`，包含历史基线、新增 continuation 及后续搜索结果，保留 dataset、epoch、seed、lambda/R 和原始来源。
