@@ -604,7 +604,7 @@ def audit_external_runs():
             with path.open(newline="") as handle:
                 for row in csv.DictReader(handle):
                     results.append(
-                        {"stage": tag, "experiment": path.parents[3].name, **row}
+                        {"stage": tag, "experiment": path.parents[2].name, **row}
                     )
         for path in sorted((directory / "runs").glob("*/status.txt")):
             record = dict(
