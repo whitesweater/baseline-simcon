@@ -7,6 +7,7 @@ import logging
 import os
 import re
 import random
+import tempfile
 from dataclasses import dataclass, field
 from typing import Dict, Optional, Sequence
 import torch
@@ -671,8 +672,17 @@ def _try_load_tokenized_cache(cache_path: str):
 
 def _save_tokenized_cache(cache_path: str, data_dict: dict):
     """Save tokenized data_dict to disk."""
-    os.makedirs(os.path.dirname(cache_path), exist_ok=True)
-    torch.save(data_dict, cache_path)
+    cache_dir = os.path.dirname(cache_path)
+    os.makedirs(cache_dir, exist_ok=True)
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(dir=cache_dir, delete=False) as handle:
+            temporary = handle.name
+            torch.save(data_dict, handle)
+        os.replace(temporary, cache_path)
+    finally:
+        if temporary is not None and os.path.exists(temporary):
+            os.unlink(temporary)
     logging.warning(f"Tokenized cache saved to {cache_path}")
 
 class CustomTrainer(Trainer):
