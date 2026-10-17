@@ -204,6 +204,9 @@ def render(trial):
         )
         source = source.replace("--use_decoder False", "--use_decoder True")
         source = source.replace('"use_decoder": false', '"use_decoder": true')
+        source = source.replace(
+            "--ddp_find_unused_parameters False", "--ddp_find_unused_parameters True"
+        )
     return source
 
 
@@ -249,7 +252,12 @@ def devices_idle(devices):
 
 
 def worker(container, devices):
-    tokens = 16 if container == "a800_4_4" else 32
+    tokens = (
+        16
+        if container == "a800_4_4"
+        or (container == "a800_8" and devices in {"0,1", "2,3"})
+        else 32
+    )
     handle_path = STAGE / "workers" / f"{container}_{devices.replace(',', '-')}.json"
     with locked():
         if handle_path.exists():
@@ -589,8 +597,8 @@ def main():
     parser.add_argument("action", choices=["init", "train", "worker", "watch"])
     parser.add_argument("--trial")
     parser.add_argument("--dry-run", action="store_true")
-    parser.add_argument("--container", choices=["a800_4_4", "a800_4_1"])
-    parser.add_argument("--devices", choices=["0,1", "2,3"])
+    parser.add_argument("--container", choices=["a800_4_4", "a800_4_1", "a800_8"])
+    parser.add_argument("--devices", choices=["0,1", "2,3", "4,5", "6,7"])
     args = parser.parse_args()
     if args.action == "init":
         init_plan()
@@ -602,6 +610,8 @@ def main():
     if args.action == "worker":
         if args.container is None or args.devices is None:
             parser.error("--container and --devices are required")
+        if args.container != "a800_8" and args.devices not in {"0,1", "2,3"}:
+            parser.error("Four-GPU containers only have pairs 0,1 and 2,3")
         return worker(args.container, args.devices)
     return watch()
 
