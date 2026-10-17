@@ -37,18 +37,25 @@
 
 ## 提交状态
 
-GPU smoke 已提交为 `729365`，在 `acd_u` 上排队。`debug` 唯一节点为 drained，因而使用 `acd_u` 进行限时 30 分钟的短检查。
-该提交发生在多 seed 扩展前，Slurm 保存的旧四任务脚本中 task 1、3 分别为 T=16/32 的 SIRCL、seed 11。
+GPU smoke 已提交为 `729397`，在 `acd_u` 上排队。`debug` 唯一节点为 drained，因而使用 `acd_u` 进行限时 30 分钟的短检查。
+当前 task 4、10 分别为 T=16/32 的 SIRCL、seed 11。
 它们使用真实四-GPU / batch 32 形状，各运行两个 optimizer step，并完成同长度 GSM8K 评测。
-现有 smoke root 为 `llama1b_gsm8k_latent_lengths_12ep_seed11_20261017_v1_smoke`，与正式多 seed 输出分离。
+smoke root 为 `llama1b_gsm8k_latent_lengths_12ep_multiseed_20261017_v1_smoke`，与正式多 seed 输出分离。
+
+初次 smoke `729365` 在 `PENDING (Priority)`、运行时间为零时撤回，未进入训练。
+原因是上线复核发现 Slurm spool 脚本不能通过 `BASH_SOURCE` 的位置定位仓库；现已改为
+`CODI_PROJECT_ROOT` / `SLURM_SUBMIT_DIR`，提交时显式传入仓库路径，并增加 spool 路径回归测试。
 
 后续正式提交由 [`promote_latent_lengths.py`](../CODI/train_on_gsm8k_dataset/promote_latent_lengths.py) 执行：
 必须两个 smoke 作业均成功、各自 checkpoint 确认完成两步、GSM8K 结果为 1319 条且 predictions / raw outputs / metrics 非空，
 并且源码哈希未发生变化，才提交 12 任务数组。任一 smoke 失败或检查失败都停止自动提交。
 独占提交标记防止 watcher 重启时重复提交。
 
+后台监控已启动，PID 为 `2198090`，已在断开提交会话后重新连接核验进程存活及状态文件持续更新。
+核对时（2026-10-17 17:13 CST）两个 smoke task 均为 `PENDING (Priority)`；正式数组尚未提交。
+
 状态和作业句柄位于 HPC3 正式 run 根目录的 `monitor/STATUS.md`、`monitor/jobs.json`、`monitor/monitor.log`。
 监控有 336 小时运行上限；到期会留下 `STOPPED.txt`，不取消训练任务。正式 job id 以 `jobs.json` 为准。
 
-本地验证：10 个启动器测试及 smoke 产物检查测试；12 个正式 dry-run 组合均为 12 epoch、global batch 128，覆盖 seed 1/11/22。
+本地验证：11 个启动器 / spool 路径测试和 3 个 smoke / 防重复提交测试通过；12 个正式 dry-run 组合均为 12 epoch、global batch 128，覆盖 seed 1/11/22。
 远端核心 `CODI/src/model.py` 与本地一致；保留远端 `CODI/train.py`，仅同步经过核对的启动器及环境辅助文件。

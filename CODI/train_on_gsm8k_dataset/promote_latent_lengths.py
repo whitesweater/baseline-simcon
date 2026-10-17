@@ -88,7 +88,10 @@ def promote(stage, handles, protocol):
     snapshot = run(
         ["sinfo", "-p", protocol["formal_partition"], "-N", "-o", "%N|%T|%G"]
     )
-    (stage / "monitor/formal_queue_snapshot.txt").write_text(snapshot.stdout)
+    queue = run(["squeue", "-p", protocol["formal_partition"], "-o", "%i|%T|%j|%R"])
+    (stage / "monitor/formal_queue_snapshot.txt").write_text(
+        snapshot.stdout + "\n" + queue.stdout
+    )
     # An exclusive marker prevents a restarted watcher from double-submitting
     # if it crashes between sbatch succeeding and jobs.json being updated.
     marker = stage / "monitor/promotion.started"
@@ -99,6 +102,7 @@ def promote(stage, handles, protocol):
         "--parsable",
         "--partition=" + protocol["formal_partition"],
         "--array=0-11%2",
+        "--export=ALL,CODI_PROJECT_ROOT=" + str(root),
         "--chdir=" + str(root),
         "--output=" + str(stage / "logs/slurm/%x_%A_%a.out"),
         "--error=" + str(stage / "logs/slurm/%x_%A_%a.err"),

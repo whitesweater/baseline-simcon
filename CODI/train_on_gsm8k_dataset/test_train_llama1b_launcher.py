@@ -94,3 +94,41 @@ def test_invalid_length_fails_before_creating_outputs(launcher, value):
     assert result.returncode == 2
     assert "positive integer" in result.stdout
     assert not run_root.exists()
+
+
+def test_sbatch_worker_finds_project_when_slurm_spools_its_script(tmp_path):
+    project = tmp_path / "project"
+    scripts = project / "CODI/train_on_gsm8k_dataset"
+    scripts.mkdir(parents=True)
+    worker = "slurm_train_llama1b_latent_lengths.sh"
+    for name in ("train_llama1b.sh", "env.sh", worker):
+        shutil.copyfile(Path(__file__).parent / name, scripts / name)
+    spool = tmp_path / "spool/job123"
+    spool.mkdir(parents=True)
+    shutil.copyfile(scripts / worker, spool / "slurm_script")
+    env = {
+        key: value
+        for key, value in os.environ.items()
+        if not key.startswith(
+            ("CODI_", "HF_", "TRANSFORMERS_", "MODELSCOPE_", "SLURM_")
+        )
+    }
+    env.update(
+        SLURM_JOB_ID="123",
+        SLURM_ARRAY_TASK_ID="4",
+        SLURM_SUBMIT_DIR=str(project),
+        CODI_RUN_ROOT=str(project / "runs"),
+    )
+    result = subprocess.run(
+        ["bash", str(spool / "slurm_script"), "--dry-run"],
+        cwd=spool,
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stderr
+    train = command(result.stdout, "train")
+    assert option(train, "--seed") == "11"
+    assert option(train, "--num_latent") == "16"
+    assert option(train, "--use_trajectory_consistency") == "True"
+    assert not (project / "runs").exists()

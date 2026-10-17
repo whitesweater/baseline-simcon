@@ -11,8 +11,13 @@
 
 set -euo pipefail
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
+if [[ -n "${SLURM_JOB_ID:-}" ]]; then
+  REPO_ROOT="${CODI_PROJECT_ROOT:-${SLURM_SUBMIT_DIR:?SLURM_SUBMIT_DIR is required}}"
+else
+  SOURCE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+  REPO_ROOT="$(cd "${SOURCE_DIR}/../.." && pwd)"
+fi
+SCRIPT_DIR="${REPO_ROOT}/CODI/train_on_gsm8k_dataset"
 MODE=formal
 DRY_RUN=0
 TASK_ID="${SLURM_ARRAY_TASK_ID:-}"
