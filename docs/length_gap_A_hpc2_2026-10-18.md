@@ -60,4 +60,4 @@ python CODI/train_on_gsm8k_dataset/container_codi_length_gaps.py launch --contai
 
 本地验证：A 组全部配置与旧六 token 配置的参数检查、互斥 GPU 与端口映射检查、Slurm spool 根目录和重复提交审批锁回归检查；使用模拟训练/评测后端完成两个训练域的完整启动及产物审计，缓存写入成功/中断回归验证。正式运行的容器与进度以实验树中的实时记录为准。
 
-后续已按用户要求安排 [四卡自动接续](length_gap_A_four_gpu_2026-10-18.md)：当前任务继续运行，两个 CommonsenseQA 容器完全腾空后优先跑 T32 的独立四卡副本。
+后续已按用户明确要求提交 [四卡 HPC2 队列任务](length_gap_A_four_gpu_2026-10-18.md)，作业数组 `13158897`；当前八组容器任务继续运行。此前等待中的四卡容器接续进程已停止。
