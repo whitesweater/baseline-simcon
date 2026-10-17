@@ -1,25 +1,25 @@
 # LLaMA-1B 长度对照：统一 12 epoch
 
-用户已确定 baseline 和 SIRCL 均使用 12 epoch。当前按既有长链方向准备四个任务，暂不扩展 seed。
+用户已确定 baseline 和 SIRCL 均使用 12 epoch，并补做多 seed。当前矩阵为两种长度、两种方法、三个 seed，共 12 组。
 
 | 数组 task | 长度 | 方法 | seed | epoch | global batch | SIRCL R / λ |
 | ---: | ---: | --- | ---: | ---: | ---: | --- |
-| 0 | 16 | SIM-CoT | 11 | 12 | 128 | 关闭 |
-| 1 | 16 | SIM-CoT+SIRCL | 11 | 12 | 128 | 6 / 0.05 |
-| 2 | 32 | SIM-CoT | 11 | 12 | 128 | 关闭 |
-| 3 | 32 | SIM-CoT+SIRCL | 11 | 12 | 128 | 10 / 0.05 |
+| 0–2 | 16 | SIM-CoT | 1 / 11 / 22 | 12 | 128 | 关闭 |
+| 3–5 | 16 | SIM-CoT+SIRCL | 1 / 11 / 22 | 12 | 128 | 6 / 0.05 |
+| 6–8 | 32 | SIM-CoT | 1 / 11 / 22 | 12 | 128 | 关闭 |
+| 9–11 | 32 | SIM-CoT+SIRCL | 1 / 11 / 22 | 12 | 128 | 10 / 0.05 |
 
 公共配置：LLaMA-3.2-1B-Instruct、GSM8K-Aug、四 GPU、per-GPU batch 32、gradient accumulation 1、
 学习率 `8e-4`、cosine、warmup ratio 0.03、LoRA r=128 / alpha=32、decoder enabled。
 评测采用 greedy，推理 latent 数等于训练长度，数据集为 GSM8K / SVAMP / GSM-Hard / ASDiv。
 
 入口是 [`slurm_train_llama1b_latent_lengths.sh`](../CODI/train_on_gsm8k_dataset/slurm_train_llama1b_latent_lengths.sh)。
-正式数组默认 `0-3%1`，同时最多运行一个四-GPU任务；每个任务 32 CPU、200G 内存、48 小时。
+正式数组默认 `0-11%2`，同时最多运行两个四-GPU任务，即最多 8 GPU；每个任务 32 CPU、200G 内存、48 小时。
 保留最后两个 epoch checkpoint，最后 checkpoint 作为主要结果，其他 checkpoint 仅作诊断。
 重复启动遇到已有 run 会退出，只有显式 `CODI_RESUME_FROM_CHECKPOINT` 才允许续跑。
 
-独立正式 run tag：`llama1b_gsm8k_latent_lengths_12ep_seed11_20261017_v1`。
-smoke 使用同名 tag 加 `_smoke`，不会写入正式 outputs。
+独立正式 run tag：`llama1b_gsm8k_latent_lengths_12ep_multiseed_20261017_v1`。
+初始单 seed 准备目录只保留溯源信息及 smoke，不作为正式实验目录。
 
 ## 离线资产核验
 
@@ -37,8 +37,18 @@ smoke 使用同名 tag 加 `_smoke`，不会写入正式 outputs。
 
 ## 提交状态
 
-准备中。先提交 task 1、3 的 GPU smoke：使用真实四-GPU / batch 32 形状，各运行两个 optimizer step，
-并完成同长度 GSM8K 评测。只有两个 smoke 成功且训练、评测产物核验通过后，才提交正式四任务数组。
+GPU smoke 已提交为 `729365`，在 `acd_u` 上排队。`debug` 唯一节点为 drained，因而使用 `acd_u` 进行限时 30 分钟的短检查。
+该提交发生在多 seed 扩展前，Slurm 保存的旧四任务脚本中 task 1、3 分别为 T=16/32 的 SIRCL、seed 11。
+它们使用真实四-GPU / batch 32 形状，各运行两个 optimizer step，并完成同长度 GSM8K 评测。
+现有 smoke root 为 `llama1b_gsm8k_latent_lengths_12ep_seed11_20261017_v1_smoke`，与正式多 seed 输出分离。
 
-本地验证：10 个启动器测试通过；四个正式 dry-run 命令均为 12 epoch、seed 11、global batch 128。
+后续正式提交由 [`promote_latent_lengths.py`](../CODI/train_on_gsm8k_dataset/promote_latent_lengths.py) 执行：
+必须两个 smoke 作业均成功、各自 checkpoint 确认完成两步、GSM8K 结果为 1319 条且 predictions / raw outputs / metrics 非空，
+并且源码哈希未发生变化，才提交 12 任务数组。任一 smoke 失败或检查失败都停止自动提交。
+独占提交标记防止 watcher 重启时重复提交。
+
+状态和作业句柄位于 HPC3 正式 run 根目录的 `monitor/STATUS.md`、`monitor/jobs.json`、`monitor/monitor.log`。
+监控有 336 小时运行上限；到期会留下 `STOPPED.txt`，不取消训练任务。正式 job id 以 `jobs.json` 为准。
+
+本地验证：10 个启动器测试及 smoke 产物检查测试；12 个正式 dry-run 组合均为 12 epoch、global batch 128，覆盖 seed 1/11/22。
 远端核心 `CODI/src/model.py` 与本地一致；保留远端 `CODI/train.py`，仅同步经过核对的启动器及环境辅助文件。

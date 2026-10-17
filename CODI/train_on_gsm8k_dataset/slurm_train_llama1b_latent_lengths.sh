@@ -7,7 +7,7 @@
 #SBATCH --cpus-per-task=32
 #SBATCH --mem=200G
 #SBATCH --time=2-00:00:00
-#SBATCH --array=0-3%1
+#SBATCH --array=0-11%2
 
 set -euo pipefail
 
@@ -21,14 +21,14 @@ while [[ $# -gt 0 ]]; do
     formal|smoke) MODE="$1"; shift ;;
     --dry-run) DRY_RUN=1; shift ;;
     --task)
-      [[ $# -ge 2 ]] || { echo "--task requires 0..3" >&2; exit 2; }
+      [[ $# -ge 2 ]] || { echo "--task requires 0..11" >&2; exit 2; }
       TASK_ID="$2"; shift 2 ;;
-    *) echo "Usage: $0 [formal|smoke] [--dry-run] [--task 0..3]" >&2; exit 2 ;;
+    *) echo "Usage: $0 [formal|smoke] [--dry-run] [--task 0..11]" >&2; exit 2 ;;
   esac
 done
 
 if [[ -z "${TASK_ID}" && "${DRY_RUN}" == "1" ]]; then
-  for task in 0 1 2 3; do
+  for task in {0..11}; do
     bash "$0" "${MODE}" --task "${task}" --dry-run
   done
   exit 0
@@ -37,23 +37,25 @@ if [[ "${DRY_RUN}" != "1" && -z "${SLURM_JOB_ID:-}" ]]; then
   echo "Submit with sbatch; this worker must not train on a login node." >&2
   exit 2
 fi
-case "${TASK_ID}" in
-  0) TOKENS=16; METHOD=simcon ;;
-  1) TOKENS=16; METHOD=simcon_sircl ;;
-  2) TOKENS=32; METHOD=simcon ;;
-  3) TOKENS=32; METHOD=simcon_sircl ;;
-  *) echo "Expected task id 0..3" >&2; exit 2 ;;
-esac
+[[ "${TASK_ID}" =~ ^([0-9]|1[01])$ ]] || { echo "Expected task id 0..11" >&2; exit 2; }
+SEEDS=(1 11 22)
+SEED="${SEEDS[TASK_ID % 3]}"
+TOKENS="$((TASK_ID < 6 ? 16 : 32))"
+if (( TASK_ID / 3 % 2 == 0 )); then
+  METHOD=simcon
+else
+  METHOD=simcon_sircl
+fi
 
 if [[ -f "${REPO_ROOT}/CODI/config.env" ]]; then
   # shellcheck disable=SC1091
   source "${REPO_ROOT}/CODI/config.env"
 fi
-export CODI_MULTIMODEL_TAG="${CODI_LENGTH_STAGE_TAG:-llama1b_gsm8k_latent_lengths_12ep_seed11_20261017_v1}"
+export CODI_MULTIMODEL_TAG="${CODI_LENGTH_STAGE_TAG:-llama1b_gsm8k_latent_lengths_12ep_multiseed_20261017_v1}"
 if [[ "${MODE}" == "smoke" ]]; then
   export CODI_MULTIMODEL_TAG="${CODI_MULTIMODEL_TAG}_smoke"
 fi
-export CODI_SEED=11
+export CODI_SEED="${SEED}"
 export CODI_NUM_EPOCHS=12
 export CODI_TRAIN_NNODES=1
 export CODI_TRAIN_NPROC_PER_NODE=4
@@ -89,12 +91,12 @@ fi
 if [[ "${DRY_RUN}" == "1" ]]; then
   args+=(--dry-run)
 else
-  checkpoint_root="${CODI_RUN_ROOT}/${CODI_MULTIMODEL_TAG}/outputs/${CODI_MULTIMODEL_TAG}_gsm8k_llama1b_${METHOD}_latent${TOKENS}/Llama-3.2-1B-Instruct/ep_12/lr_0.0008/seed_11"
+  checkpoint_root="${CODI_RUN_ROOT}/${CODI_MULTIMODEL_TAG}/outputs/${CODI_MULTIMODEL_TAG}_gsm8k_llama1b_${METHOD}_latent${TOKENS}/Llama-3.2-1B-Instruct/ep_12/lr_0.0008/seed_${SEED}"
   if [[ -e "${checkpoint_root}" && -z "${CODI_RESUME_FROM_CHECKPOINT:-}" ]]; then
     echo "Run already exists: ${checkpoint_root}; choose an explicit resume policy." >&2
     exit 2
   fi
 fi
-echo "mode=${MODE} task=${TASK_ID} method=${METHOD} tokens=${TOKENS} seed=11 epochs=12 global_batch=128"
+echo "mode=${MODE} task=${TASK_ID} method=${METHOD} tokens=${TOKENS} seed=${SEED} epochs=12 global_batch=128"
 cd "${REPO_ROOT}"
 bash "${SCRIPT_DIR}/train_llama1b.sh" "${args[@]}"
