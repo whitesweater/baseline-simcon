@@ -41,8 +41,17 @@ SIM-CoT 基线结果位于 `commonsense_llama1b_simcot_latent_budget_v1/results_
 
 SIM-CoT 系列已有长 token 结果的完整索引见 [CommonsenseQA SIM-CoT 长 token 专表](commonsenseqa_simcot_long_token_results.md)。
 
-## 2026-10-18 02:52 巡检：T16 已完成
+## lambda=0.1 两组已完成（2026-10-18 03:29 核验）
 
-CODI+SIRCL T16、lambda=0.1、R=6、seed 11、12 epoch 已完成并核验保存 epoch 12 / step 696 的权重和全部评测产物：**863/1221，70.68%**。同预算的 lambda=0.05 为 808/1221（66.18%），CODI 基线为 816/1221（66.83%）；本 seed 分别提高 4.50 和 3.85 个百分点。T32 的 lambda=0.1 仍在训练。
+两组都已保存 epoch 12 / step 696 权重，完整评测 1221 题，逐次 metrics 与汇总 CSV 一致。
 
-统一的实时结果表位于半径搜索实验树 `monitor/all_completed_results.csv` 与 `monitor/COMPLETED_RESULTS.md`，包含历史基线、新增 continuation 及后续搜索结果，保留 dataset、epoch、seed、lambda/R 和原始来源。
+| T | CODI 基线 | SIRCL lambda=0.05 | SIRCL lambda=0.1 | lambda=0.1 正确题数 |
+| --- | ---: | ---: | ---: | ---: |
+| 16 | 66.83% | 66.18% | 70.68% | 863/1221 |
+| 32 | 71.01% | 68.88% | 69.94% | 854/1221 |
+
+T16 相对原 SIRCL/基线分别提高 4.50 / 3.85 个百分点。T32 相对原 SIRCL提高 1.06 个百分点，仍低于基线 1.06 个百分点。上述均为相同 12 epoch、seed 11 的观测。
+
+首个 15-epoch 搜索点 CODI T16、lambda=0.1、R=6 得到 831/1221（68.06%），当前低于 12-epoch 版本；两份权重均保留。其它 lambda/R 搜索继续进行，不据单个点提前判定最优。
+
+统一实时结果表位于半径搜索实验树 `monitor/all_completed_results.csv` 与 `monitor/COMPLETED_RESULTS.md`，保留 dataset、epoch、seed、lambda/R 和原始来源。
