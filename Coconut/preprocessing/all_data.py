@@ -3,6 +3,7 @@
 
 import json
 import argparse
+import re
 
 from datasets import load_dataset, concatenate_datasets
 
@@ -121,7 +122,10 @@ def prepare_questions_and_answers(test_set, config):
             num = float(ans)
             ans = str(int(num)) if num == int(num) else str(num)
         except ValueError:
-            pass
+            matches = re.findall(r"[-+]?(?:\d+\.\d+|\d+|\.\d+)", ans)
+            if matches:
+                num = float(matches[-1])
+                ans = str(int(num)) if num == int(num) else str(num)
 
         answers.append(ans)
 

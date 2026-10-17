@@ -231,7 +231,14 @@ def main():
         if configs.mode == 'coconutgpt_same_word_embedding':
             model = CoconutGPT_Same_Word_Embedding(model, explainable_model, tokenizer, latent_id, start_id, end_id, tokenizer.eos_token_id, reference_token_id, configs.c_thought, configs)
         elif configs.mode == 'coconut_baseline':
-            model = Coconut(model, latent_id, start_id, end_id, tokenizer.eos_token_id)
+            model = Coconut(
+                model,
+                latent_id,
+                start_id,
+                end_id,
+                tokenizer.eos_token_id,
+                configs=configs,
+            )
         else:
             raise ValueError(f"don't support model {configs.mode=}")
 
@@ -430,7 +437,10 @@ def main():
                 dynamic_ncols=True,
             )
 
+            max_train_steps = getattr(configs, "max_train_steps", None)
             for step, batch in enumerate(train_dataloader):
+                if max_train_steps is not None and step >= int(max_train_steps):
+                    break
                 # import pdb; pdb.set_trace()
                 # tokenizer.decode(batch['input_ids'][0])
                 if step == 0 and wandb_run and rank == 0:
@@ -481,10 +491,32 @@ def main():
                         "train/loss": loss_scalar
                         * configs.gradient_accumulation_steps,
                     }
+                    if getattr(outputs, "task_loss", None) is not None:
+                        log_dict["train/task_loss"] = (
+                            outputs.task_loss.detach().item()
+                        )
                     # Log trajectory loss if available
                     if hasattr(outputs, 'trajectory_loss') and outputs.trajectory_loss is not None:
                         trajectory_loss_val = outputs.trajectory_loss.detach().item() if hasattr(outputs.trajectory_loss, 'item') else outputs.trajectory_loss
                         log_dict["train/trajectory_loss"] = trajectory_loss_val
+                    trajectory_stats = getattr(outputs, "trajectory_stats", None)
+                    if trajectory_stats:
+                        for key in (
+                            "radius_mean",
+                            "radius_max",
+                            "radius_std",
+                            "radius_q75",
+                            "violation_rate",
+                            "violation_count",
+                            "valid_count",
+                        ):
+                            value = trajectory_stats.get(key)
+                            if value is not None:
+                                log_dict[f"train/trajectory_{key}"] = (
+                                    value.detach().item()
+                                    if hasattr(value, "detach")
+                                    else value
+                                )
                     if wandb_run:
                         wandb_run.log(log_dict)
 
@@ -496,6 +528,13 @@ def main():
                 if hasattr(outputs, 'trajectory_loss') and outputs.trajectory_loss is not None and hasattr(configs, 'use_trajectory_consistency') and configs.use_trajectory_consistency:
                     traj_loss_val = outputs.trajectory_loss.detach().item() if hasattr(outputs.trajectory_loss, 'item') else outputs.trajectory_loss
                     desc_str += f", traj_loss: {round(traj_loss_val, 6)}"
+                    trajectory_stats = getattr(outputs, "trajectory_stats", None)
+                    if trajectory_stats and "violation_rate" in trajectory_stats:
+                        violation_rate = trajectory_stats["violation_rate"].detach().item()
+                        desc_str += f", violation: {violation_rate:.3f}"
+                    if trajectory_stats and "radius_q75" in trajectory_stats:
+                        radius_q75 = trajectory_stats["radius_q75"].detach().item()
+                        desc_str += f", q75: {radius_q75:.2f}"
                 desc_str += ")"
                 pbar.set_description(desc_str)
             pbar.close()

@@ -38,6 +38,7 @@ import json
 import argparse
 import functools
 import re
+from collections.abc import Mapping
 from datetime import datetime
 from datasets import load_dataset, concatenate_datasets
 from utils import Config, set_seed
@@ -49,6 +50,37 @@ def dist_ready():
 
 def unwrap_model(model):
     return model.module if hasattr(model, "module") else model
+
+
+def load_tensor_state_dict(checkpoint_path):
+    """Load a local checkpoint without executing arbitrary pickle globals."""
+    load_kwargs = {
+        "map_location": "cpu",
+        "weights_only": True,
+    }
+    try:
+        state_dict = torch.load(checkpoint_path, mmap=True, **load_kwargs)
+    except RuntimeError as exc:
+        if "mmap" not in str(exc).lower():
+            raise
+        state_dict = torch.load(checkpoint_path, **load_kwargs)
+
+    if not isinstance(state_dict, Mapping):
+        raise TypeError(
+            f"Expected a state-dict mapping in {checkpoint_path}, "
+            f"got {type(state_dict).__name__}"
+        )
+    invalid_entries = [
+        key
+        for key, value in state_dict.items()
+        if not isinstance(key, str) or not torch.is_tensor(value)
+    ]
+    if invalid_entries:
+        raise TypeError(
+            f"Checkpoint {checkpoint_path} contains non-tensor entries; "
+            f"first invalid key: {invalid_entries[0]!r}"
+        )
+    return state_dict
 
 
 DATASET_CONFIGS = {
@@ -119,6 +151,11 @@ def _normalize_answer_text(ans, answer_type):
         num = float(ans)
         return str(int(num)) if num == int(num) else str(num)
     except ValueError:
+        matches = re.findall(r"[-+]?(?:\d+\.\d+|\d+|\.\d+)", ans)
+        if matches:
+            value = matches[-1]
+            num = float(value)
+            return str(int(num)) if num == int(num) else str(num)
         return ans
 
 
@@ -178,18 +215,7 @@ def expand_datasets(dataset_args):
     return unique
 
 
-def normalize_eval_answer(answer):
-    text = str(answer).replace(",", "").strip()
-    if "####" in text:
-        text = text.split("####")[-1].strip()
-    return text
-
-
-def extract_last_number(text):
-    matches = re.findall(r"[-+]?(?:\d+\.\d+|\d+|\.\d+)", text.replace(",", ""))
-    if not matches:
-        return text.replace(",", "").strip()
-    value = matches[-1]
+def _normalize_numeric_token(value):
     sign = ""
     if value.startswith(("+", "-")):
         sign = "-" if value[0] == "-" else ""
@@ -204,6 +230,24 @@ def extract_last_number(text):
     if normalized == "0":
         return "0"
     return sign + normalized
+
+
+def normalize_eval_answer(answer, extraction="hash"):
+    text = str(answer).replace(",", "").strip()
+    if "####" in text:
+        text = text.split("####")[-1].strip()
+    if extraction == "numeric_last":
+        matches = re.findall(r"[-+]?(?:\d+\.\d+|\d+|\.\d+)", text)
+        if matches:
+            return _normalize_numeric_token(matches[-1])
+    return text
+
+
+def extract_last_number(text):
+    matches = re.findall(r"[-+]?(?:\d+\.\d+|\d+|\.\d+)", text.replace(",", ""))
+    if not matches:
+        return text.replace(",", "").strip()
+    return _normalize_numeric_token(matches[-1])
 
 
 def extract_answer_output(text, extraction):
@@ -236,10 +280,143 @@ def format_eval_question(question, prompt_template):
     raise ValueError(f"Unknown eval_prompt_template: {prompt_template}")
 
 
+def compute_trajectory_metrics(latent_embeddings, latent_mask=None):
+    if latent_embeddings is None:
+        return None
+    if latent_embeddings.dim() != 3:
+        raise ValueError(
+            "Expected latent_embeddings with shape [T, B, D], "
+            f"got {tuple(latent_embeddings.shape)}"
+        )
+    if latent_embeddings.shape[1] != 1:
+        raise ValueError("Trajectory artifact export currently requires batch_size=1")
+
+    trajectory = latent_embeddings[:, 0].detach().float()
+    if latent_mask is None:
+        valid = torch.ones(
+            trajectory.shape[0],
+            dtype=torch.bool,
+            device=trajectory.device,
+        )
+    else:
+        valid = latent_mask[:, 0].detach().to(dtype=torch.bool)
+    trajectory = trajectory[valid]
+    n_latents = int(trajectory.shape[0])
+    if n_latents == 0:
+        return {"n_latents": 0}
+
+    center = trajectory.mean(dim=0)
+    radius = torch.linalg.norm(trajectory - center, dim=-1)
+    if n_latents > 1:
+        steps = torch.linalg.norm(trajectory[1:] - trajectory[:-1], dim=-1)
+        pairwise_diversity = torch.pdist(trajectory).mean()
+        centered = trajectory - center
+        gram = centered @ centered.transpose(0, 1)
+        eigenvalues = torch.linalg.eigvalsh(gram).clamp_min(0)
+        probabilities = eigenvalues / eigenvalues.sum().clamp_min(1e-12)
+        nonzero = probabilities > 0
+        effective_rank = torch.exp(
+            -(probabilities[nonzero] * probabilities[nonzero].log()).sum()
+        )
+    else:
+        steps = trajectory.new_zeros(0)
+        pairwise_diversity = trajectory.new_zeros(())
+        effective_rank = trajectory.new_ones(())
+
+    positions = torch.arange(
+        n_latents,
+        dtype=radius.dtype,
+        device=radius.device,
+    )
+    centered_positions = positions - positions.mean()
+    radius_slope = (
+        (centered_positions * (radius - radius.mean())).sum()
+        / centered_positions.square().sum().clamp_min(1)
+    )
+    early_width = min(2, n_latents)
+    late_width = min(2, n_latents)
+    early_to_late_contraction = (
+        radius[:early_width].mean() - radius[-late_width:].mean()
+    )
+
+    within_stage = []
+    boundary = []
+    if n_latents >= 2:
+        within_stage = [
+            steps[index]
+            for index in range(0, n_latents - 1, 2)
+        ]
+        boundary = [
+            steps[index]
+            for index in range(1, n_latents - 1, 2)
+        ]
+    within_mean = (
+        torch.stack(within_stage).mean()
+        if within_stage
+        else trajectory.new_zeros(())
+    )
+    boundary_mean = (
+        torch.stack(boundary).mean()
+        if boundary
+        else trajectory.new_zeros(())
+    )
+    fragmentation_ratio = boundary_mean / within_mean.clamp_min(1e-12)
+
+    return {
+        "n_latents": n_latents,
+        "radius_mean": float(radius.mean().cpu()),
+        "radius_max": float(radius.max().cpu()),
+        "radius_std": float(radius.std(correction=0).cpu()),
+        "radius_slope": float(radius_slope.cpu()),
+        "early_to_late_contraction": float(early_to_late_contraction.cpu()),
+        "path_length": float(steps.sum().cpu()),
+        "pairwise_diversity": float(pairwise_diversity.cpu()),
+        "effective_rank": float(effective_rank.cpu()),
+        "within_stage_step_mean": float(within_mean.cpu()),
+        "boundary_step_mean": float(boundary_mean.cpu()),
+        "stage_fragmentation_ratio": float(fragmentation_ratio.cpu()),
+    }
+
+
+def add_deranged_centroid_metrics(prediction_rows, trajectory_rows):
+    if len(trajectory_rows) < 2:
+        return
+    ordered = sorted(trajectory_rows, key=lambda item: item["sample_id"])
+    centers = []
+    trajectories = []
+    for item in ordered:
+        latent = item["latent_embeddings"][:, 0].float()
+        mask = item["latent_mask"][:, 0].to(dtype=torch.bool)
+        latent = latent[mask]
+        trajectories.append(latent)
+        centers.append(latent.mean(dim=0))
+    ratio_by_id = {}
+    for index, item in enumerate(ordered):
+        latent = trajectories[index]
+        own_distance = torch.linalg.norm(
+            latent - centers[index],
+            dim=-1,
+        ).mean()
+        deranged_center = centers[(index + 1) % len(centers)]
+        deranged_distance = torch.linalg.norm(
+            latent - deranged_center,
+            dim=-1,
+        ).mean()
+        ratio_by_id[item["sample_id"]] = float(
+            (deranged_distance / own_distance.clamp_min(1e-12)).item()
+        )
+    for row in prediction_rows:
+        metrics = row.get("trajectory_metrics")
+        if metrics is not None and row["sample_id"] in ratio_by_id:
+            metrics["deranged_to_own_centroid_distance_ratio"] = ratio_by_id[
+                row["sample_id"]
+            ]
+
+
 def evaluate_single_dataset(
     parallel_model, tokenizer, configs, dataset_path, dataset_name,
     latent_id, start_id, end_id, collator, rank, world_size,
-    scheduled_stage=0
+    scheduled_stage=0, artifact_dir=None, save_trajectories=False
 ):
     with open(dataset_path) as f:
         data = json.load(f)
@@ -274,7 +451,11 @@ def evaluate_single_dataset(
             dist.barrier()
 
     question_val = [d["question"] for d in data]
-    answers_val = [normalize_eval_answer(d["answer"]) for d in data]
+    answer_extraction = getattr(configs, 'answer_extraction', 'hash')
+    answers_val = [
+        normalize_eval_answer(d["answer"], answer_extraction)
+        for d in data
+    ]
     cot_val = ["\n".join(d.get("steps", [])) for d in data]
 
     base_dataset_valid = get_dataset(
@@ -337,6 +518,13 @@ def evaluate_single_dataset(
     cor = torch.tensor(0, device=rank)
     cor_cot = torch.tensor(0, device=rank)
     total = torch.tensor(0, device=rank)
+    prediction_rows = []
+    trajectory_rows = []
+    if artifact_dir is not None and world_size != 1:
+        raise ValueError(
+            "Per-sample artifact export must be run with a single process "
+            "to preserve deterministic sample ordering"
+        )
 
     with torch.no_grad():
         generation_model = unwrap_model(parallel_model)
@@ -373,11 +561,21 @@ def evaluate_single_dataset(
                     1, min(max_new_tokens, model_max_length - input_len)
                 )
 
-            outputs = generation_model.generate(
+            generation_kwargs = {
                 **batch,
-                max_new_tokens=effective_max_new_tokens,
-                synced_gpus=not configs.only_eval,
-            )
+                "max_new_tokens": effective_max_new_tokens,
+                "synced_gpus": not configs.only_eval,
+            }
+            latent_embeddings = None
+            latent_mask = None
+            if artifact_dir is not None and isinstance(generation_model, Coconut):
+                generated = generation_model.generate(
+                    **generation_kwargs,
+                    output_trajectory=True,
+                )
+                outputs, latent_embeddings, latent_mask = generated
+            else:
+                outputs = generation_model.generate(**generation_kwargs)
 
             if getattr(configs, 'decode_generated_only', False):
                 prompt_width = int(batch["input_ids"].shape[-1])
@@ -402,6 +600,45 @@ def evaluate_single_dataset(
 
                 cor += (answer_output == answer)
                 cor_cot += (cot_output == answer_cot)
+                if artifact_dir is not None:
+                    metrics = compute_trajectory_metrics(
+                        latent_embeddings,
+                        latent_mask,
+                    )
+                    expected_latents = getattr(
+                        configs,
+                        "expected_latent_tokens",
+                        None,
+                    )
+                    if (
+                        metrics is not None
+                        and expected_latents is not None
+                        and metrics["n_latents"] != int(expected_latents)
+                    ):
+                        raise ValueError(
+                            f"{dataset_name} sample {test_idx} produced "
+                            f"{metrics['n_latents']} latent states; "
+                            f"expected {expected_latents}"
+                        )
+                    prediction_rows.append(
+                        {
+                            "dataset": dataset_name,
+                            "sample_id": int(test_idx),
+                            "gold": answer,
+                            "pred": answer_output,
+                            "correct": bool(answer_output == answer),
+                            "trajectory_metrics": metrics,
+                        }
+                    )
+                    if save_trajectories and latent_embeddings is not None:
+                        trajectory_rows.append(
+                            {
+                                "sample_id": int(test_idx),
+                                "latent_embeddings": latent_embeddings.detach()
+                                .to(device="cpu", dtype=torch.float16),
+                                "latent_mask": latent_mask.detach().to(device="cpu"),
+                            }
+                        )
 
             pbar.update(batch_count)
             acc = float(cor.detach().float() / total.detach().float())
@@ -414,6 +651,29 @@ def evaluate_single_dataset(
         dist.all_reduce(cor_cot, op=dist.ReduceOp.SUM)
         dist.all_reduce(total, op=dist.ReduceOp.SUM)
 
+    prediction_path = None
+    trajectory_path = None
+    if artifact_dir is not None and rank == 0:
+        os.makedirs(artifact_dir, exist_ok=True)
+        add_deranged_centroid_metrics(prediction_rows, trajectory_rows)
+        safe_dataset = re.sub(r"[^A-Za-z0-9_.-]+", "_", dataset_name)
+        prediction_path = os.path.join(
+            artifact_dir,
+            f"{safe_dataset}.predictions.jsonl",
+        )
+        with open(prediction_path, "w", encoding="utf-8") as out_f:
+            for row in sorted(prediction_rows, key=lambda item: item["sample_id"]):
+                out_f.write(json.dumps(row, ensure_ascii=False) + "\n")
+        if save_trajectories and trajectory_rows:
+            trajectory_path = os.path.join(
+                artifact_dir,
+                f"{safe_dataset}.trajectories.pt",
+            )
+            torch.save(
+                sorted(trajectory_rows, key=lambda item: item["sample_id"]),
+                trajectory_path,
+            )
+
     return {
         'dataset': dataset_name,
         'dataset_path': dataset_path,
@@ -423,6 +683,8 @@ def evaluate_single_dataset(
         'correct': int(cor.item()),
         'total': int(total.item()),
         'cot_exact_match': cor_cot.item() / total.item() if total.item() > 0 else 0,
+        'prediction_path': prediction_path,
+        'trajectory_path': trajectory_path,
     }
 
 
@@ -432,6 +694,16 @@ def main():
     parser.add_argument("--datasets", "-d", nargs="*", default=None,
                         help="Dataset names or presets: basic, math, hard, all. "
                              "Default: uses val_path from config.")
+    parser.add_argument(
+        "--artifact-dir",
+        default=None,
+        help="Write deterministic per-sample prediction JSONL files here.",
+    )
+    parser.add_argument(
+        "--save-trajectories",
+        action="store_true",
+        help="Also save raw float16 latent trajectories as PyTorch artifacts.",
+    )
     args = parser.parse_args()
 
     if {"LOCAL_RANK", "RANK", "WORLD_SIZE"} <= set(os.environ):
@@ -458,6 +730,19 @@ def main():
 
     model = AutoModelForCausalLM.from_pretrained(configs.model_id)
     tokenizer = AutoTokenizer.from_pretrained(configs.model_id)
+    eos_token_override = getattr(configs, "eos_token_override", None)
+    if eos_token_override not in (None, "None", "null"):
+        eos_token_id = tokenizer.convert_tokens_to_ids(eos_token_override)
+        expected_eos_token_id = getattr(configs, "expected_eos_token_id", None)
+        if expected_eos_token_id is not None and eos_token_id != int(
+            expected_eos_token_id
+        ):
+            raise ValueError(
+                f"EOS override {eos_token_override!r} resolved to {eos_token_id}, "
+                f"expected {expected_eos_token_id}"
+            )
+        tokenizer.eos_token = eos_token_override
+        model.config.eos_token_id = eos_token_id
     tokenizer.pad_token = tokenizer.eos_token
     tokenizer.add_tokens("<|start-latent|>")
     tokenizer.add_tokens("<|end-latent|>")
@@ -467,15 +752,26 @@ def main():
     end_id = tokenizer.convert_tokens_to_ids("<|end-latent|>")
 
     if configs.load_model_path not in (None, "None", "null"):
-        saved_weights = torch.load(
-            configs.load_model_path, map_location=torch.device(rank)
+        saved_weights = load_tensor_state_dict(configs.load_model_path)
+        strict_checkpoint_loading = bool(
+            getattr(configs, "strict_checkpoint_loading", False)
         )
         if configs.coconut and not any(
             k.startswith("base_causallm") for k in saved_weights.keys()
         ):
-            print(model.load_state_dict(saved_weights, strict=False))
+            print(
+                model.load_state_dict(
+                    saved_weights,
+                    strict=strict_checkpoint_loading,
+                )
+            )
         elif not configs.coconut:
-            print(model.load_state_dict(saved_weights, strict=False))
+            print(
+                model.load_state_dict(
+                    saved_weights,
+                    strict=strict_checkpoint_loading,
+                )
+            )
         # coconut loading from coconut checkpoint handled below
 
     if not (configs.cot or getattr(configs, 'no_thoughts', False) or getattr(configs, 'no_cot', False)):
@@ -496,13 +792,26 @@ def main():
         if getattr(configs, 'mode', '') == 'coconutgpt_same_word_embedding':
             model = CoconutGPT_Same_Word_Embedding(model, latent_id, start_id, end_id, tokenizer.eos_token_id)
         else:
-            model = Coconut(model, latent_id, start_id, end_id, tokenizer.eos_token_id)
+            model = Coconut(
+                model,
+                latent_id,
+                start_id,
+                end_id,
+                tokenizer.eos_token_id,
+                configs=configs,
+            )
 
     if configs.load_model_path not in (None, "None", "null"):
         if configs.coconut and any(
             k.startswith("base_causallm") for k in saved_weights.keys()
         ):
-            print(model.load_state_dict(saved_weights, strict=False))
+            print(
+                model.load_state_dict(
+                    saved_weights,
+                    strict=strict_checkpoint_loading,
+                )
+            )
+        del saved_weights
 
     model = model.to(rank)
 
@@ -574,7 +883,9 @@ def main():
         result = evaluate_single_dataset(
             parallel_model, tokenizer, configs, dataset_path, dataset_name,
             latent_id, start_id, end_id, collator, rank, world_size,
-            scheduled_stage=scheduled_stage
+            scheduled_stage=scheduled_stage,
+            artifact_dir=args.artifact_dir,
+            save_trajectories=args.save_trajectories,
         )
         all_results.append(result)
 

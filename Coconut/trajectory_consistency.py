@@ -8,7 +8,7 @@ Constrains latent tokens to stay within a radius around their geometric center (
 import torch
 import torch.nn as nn
 from dataclasses import dataclass
-from typing import Dict, Tuple
+from typing import Dict, Optional, Tuple
 
 
 # =========================
@@ -56,7 +56,11 @@ class EuclideanGeometry:
         """
         return torch.linalg.norm(X - center, dim=-1)
     
-    def center_and_dist_batch(self, X: torch.Tensor) -> Tuple[torch.Tensor, torch.Tensor]:
+    def center_and_dist_batch(
+        self,
+        X: torch.Tensor,
+        mask: Optional[torch.Tensor] = None,
+    ) -> Tuple[torch.Tensor, torch.Tensor]:
         """
         Vectorized computation for batch.
         
@@ -67,8 +71,19 @@ class EuclideanGeometry:
             center: [B, D] geometric center per batch
             dist: [B, K] distance from each token to its center
         """
-        center = X.mean(dim=1)  # [B, D]
+        if mask is None:
+            center = X.mean(dim=1)  # [B, D]
+        else:
+            if mask.shape != X.shape[:2]:
+                raise ValueError(
+                    f"Expected mask shape {X.shape[:2]}, got {mask.shape}"
+                )
+            weights = mask.to(dtype=X.dtype).unsqueeze(-1)
+            counts = weights.sum(dim=1).clamp_min(1.0)
+            center = (X * weights).sum(dim=1) / counts
         dist = torch.linalg.norm(X - center.unsqueeze(1), dim=-1)  # [B, K]
+        if mask is not None:
+            dist = dist.masked_fill(~mask, 0.0)
         return center, dist
 
 
@@ -89,7 +104,11 @@ class TrajectoryConsistencyCore:
         self.cfg = GeometryConfig(eps=eps)
         self.geo = EuclideanGeometry(self.cfg)
     
-    def center_and_dist(self, X: torch.Tensor) -> Tuple[torch.Tensor, torch.Tensor]:
+    def center_and_dist(
+        self,
+        X: torch.Tensor,
+        mask: Optional[torch.Tensor] = None,
+    ) -> Tuple[torch.Tensor, torch.Tensor]:
         """
         Compute Fréchet center and distances.
         
@@ -106,9 +125,14 @@ class TrajectoryConsistencyCore:
         if X.numel() == 0:
             raise ValueError("Empty input tensor")
         
-        return self.geo.center_and_dist_batch(X)
-    
-    def loss(self, X: torch.Tensor, radius_threshold: float) -> torch.Tensor:
+        return self.geo.center_and_dist_batch(X, mask=mask)
+
+    def loss(
+        self,
+        X: torch.Tensor,
+        radius_threshold: float,
+        mask: Optional[torch.Tensor] = None,
+    ) -> torch.Tensor:
         """
         Radius constraint loss.
         
@@ -119,9 +143,11 @@ class TrajectoryConsistencyCore:
         Returns:
             scalar loss = mean(ReLU(dist - threshold))
         """
-        _, dist = self.center_and_dist(X)
+        _, dist = self.center_and_dist(X, mask=mask)
         violation = torch.clamp(dist - radius_threshold, min=0.0)
-        return violation.mean()
+        if mask is None:
+            return violation.mean()
+        return violation.sum() / mask.sum().clamp_min(1)
 
 
 # =========================
@@ -161,7 +187,11 @@ class TrajectoryConsistencyLoss(nn.Module):
         self.core = TrajectoryConsistencyCore(eps=eps)
         self.radius_threshold = float(radius_threshold)
     
-    def forward(self, latent_embeddings: torch.Tensor) -> torch.Tensor:
+    def forward(
+        self,
+        latent_embeddings: torch.Tensor,
+        latent_mask: Optional[torch.Tensor] = None,
+    ) -> torch.Tensor:
         """
         Compute trajectory consistency loss.
         
@@ -179,10 +209,22 @@ class TrajectoryConsistencyLoss(nn.Module):
         
         # [T, B, D] -> [B, T, D]
         X = latent_embeddings.transpose(0, 1)
-        return self.core.loss(X, self.radius_threshold)
+        mask = None
+        if latent_mask is not None:
+            if latent_mask.shape != latent_embeddings.shape[:2]:
+                raise ValueError(
+                    "Expected latent_mask shape "
+                    f"{latent_embeddings.shape[:2]}, got {latent_mask.shape}"
+                )
+            mask = latent_mask.transpose(0, 1).to(dtype=torch.bool)
+        return self.core.loss(X, self.radius_threshold, mask=mask)
     
     @torch.no_grad()
-    def compute_stats(self, latent_embeddings: torch.Tensor) -> Dict[str, torch.Tensor]:
+    def compute_stats(
+        self,
+        latent_embeddings: torch.Tensor,
+        latent_mask: Optional[torch.Tensor] = None,
+    ) -> Dict[str, torch.Tensor]:
         """
         Compute radius statistics for logging/analysis.
         
@@ -207,19 +249,45 @@ class TrajectoryConsistencyLoss(nn.Module):
         
         # [T, B, D] -> [B, T, D]
         X = latent_embeddings.transpose(0, 1)
-        center, dist = self.core.center_and_dist(X)
-        
+        mask = None
+        if latent_mask is not None:
+            if latent_mask.shape != latent_embeddings.shape[:2]:
+                raise ValueError(
+                    "Expected latent_mask shape "
+                    f"{latent_embeddings.shape[:2]}, got {latent_mask.shape}"
+                )
+            mask = latent_mask.transpose(0, 1).to(dtype=torch.bool)
+        center, dist = self.core.center_and_dist(X, mask=mask)
+
         # Compute statistics
         violations = dist > self.radius_threshold
-        
+        valid = torch.ones_like(violations) if mask is None else mask
+        valid_dist = dist[valid]
+        if valid_dist.numel() == 0:
+            zero = dist.new_zeros(())
+            radius_max = zero
+            radius_mean = zero
+            radius_std = zero
+        else:
+            radius_max = valid_dist.max()
+            radius_mean = valid_dist.mean()
+            radius_std = valid_dist.std(correction=0)
+            radius_q75 = torch.quantile(valid_dist.float(), 0.75).to(dist.dtype)
+        valid_count = valid.sum()
+        if valid_dist.numel() == 0:
+            radius_q75 = dist.new_zeros(())
+
         return {
             "center": center,
             "dist": dist,
-            "radius_max": dist.max(),
-            "radius_mean": dist.mean(),
-            "radius_std": dist.std(),
-            "violation_count": violations.sum(),
-            "violation_rate": violations.float().mean(),
+            "radius_max": radius_max,
+            "radius_mean": radius_mean,
+            "radius_std": radius_std,
+            "radius_q75": radius_q75,
+            "violation_count": (violations & valid).sum(),
+            "violation_rate": (violations & valid).sum().float()
+            / valid_count.clamp_min(1),
+            "valid_count": valid_count,
             "radius_threshold": torch.tensor(self.radius_threshold, device=dist.device),
         }
 

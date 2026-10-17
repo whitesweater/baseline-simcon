@@ -9,8 +9,20 @@ from transformers.models.gpt2 import GPT2LMHeadModel
 import copy
 from trajectory_consistency import TrajectoryConsistencyLoss
 
-Outputs = namedtuple("Outputs", ["loss", "inputs_embeds", "logits", "trajectory_loss"])
-Outputs.__new__.__defaults__ = (None, None, None, None)  # Make trajectory_loss optional
+Outputs = namedtuple(
+    "Outputs",
+    [
+        "loss",
+        "inputs_embeds",
+        "logits",
+        "trajectory_loss",
+        "task_loss",
+        "latent_embeddings",
+        "latent_mask",
+        "trajectory_stats",
+    ],
+)
+Outputs.__new__.__defaults__ = (None,) * len(Outputs._fields)
 MAX_N_LATENT = 8
 
 
@@ -22,6 +34,7 @@ class Coconut(nn.Module):
         start_latent_id,
         end_latent_id,
         eos_token_id,
+        configs=None,
     ):
 
         super(Coconut, self).__init__()
@@ -31,6 +44,18 @@ class Coconut(nn.Module):
         self.eos_token_id = eos_token_id
         self.start_latent_id = start_latent_id
         self.end_latent_id = end_latent_id
+        self.use_trajectory_consistency = bool(
+            getattr(configs, "use_trajectory_consistency", False)
+        )
+        self.trajectory_loss_factor = float(
+            getattr(configs, "trajectory_loss_factor", 0.0)
+        )
+        self.trajectory_radius_threshold = float(
+            getattr(configs, "trajectory_radius_threshold", 2.0)
+        )
+        self.trajectory_loss_module = TrajectoryConsistencyLoss(
+            radius_threshold=self.trajectory_radius_threshold
+        )
 
         # tested with GPT2 and Llama3
         if isinstance(self.base_causallm, GPT2LMHeadModel):
@@ -41,6 +66,8 @@ class Coconut(nn.Module):
     def forward(self, input_ids, attention_mask, labels, position_ids, **kwargs):
 
         logits = []
+        latent_embeddings_by_pass = []
+        latent_masks_by_pass = []
 
         latent_indices = (
             input_ids == self.latent_token_id
@@ -123,6 +150,33 @@ class Coconut(nn.Module):
                 for instance_idx, mask_list in enumerate(latent_lists)
                 if len(mask_list) > pass_idx
             ]
+            filling_by_batch = dict(filling_indices)
+            pass_latent_embeddings = []
+            pass_latent_mask = []
+            for batch_idx in range(inputs_embeds.shape[0]):
+                if batch_idx in filling_by_batch:
+                    token_idx = filling_by_batch[batch_idx]
+                    pass_latent_embeddings.append(
+                        hidden_states[
+                            batch_idx,
+                            token_idx - 1 - hidden_states_offset,
+                            :,
+                        ]
+                    )
+                    pass_latent_mask.append(True)
+                else:
+                    pass_latent_embeddings.append(
+                        hidden_states.new_zeros(hidden_states.shape[-1])
+                    )
+                    pass_latent_mask.append(False)
+            latent_embeddings_by_pass.append(torch.stack(pass_latent_embeddings))
+            latent_masks_by_pass.append(
+                torch.tensor(
+                    pass_latent_mask,
+                    dtype=torch.bool,
+                    device=hidden_states.device,
+                )
+            )
 
             # to avoid in-place operations
             # break down inputs_embeds (bs, len, hidden_size) into a list of list of 1-d tensors
@@ -170,11 +224,46 @@ class Coconut(nn.Module):
         shift_logits = logits[..., :-1, :].contiguous()
         shift_labels = labels[..., 1:].contiguous()
         loss_fct = CrossEntropyLoss()
-        loss = loss_fct(
+        task_loss = loss_fct(
             shift_logits.view(-1, shift_logits.size(-1)), shift_labels.view(-1)
         )
 
-        return Outputs(loss=loss, inputs_embeds=inputs_embeds, logits=logits)
+        latent_embeddings = (
+            torch.stack(latent_embeddings_by_pass)
+            if latent_embeddings_by_pass
+            else None
+        )
+        latent_mask = (
+            torch.stack(latent_masks_by_pass) if latent_masks_by_pass else None
+        )
+        trajectory_loss = None
+        trajectory_stats = None
+        loss = task_loss
+        if latent_embeddings is not None and (
+            self.use_trajectory_consistency
+            or kwargs.get("output_trajectory", False)
+        ):
+            trajectory_stats = self.trajectory_loss_module.compute_stats(
+                latent_embeddings,
+                latent_mask,
+            )
+        if self.use_trajectory_consistency and latent_embeddings is not None:
+            trajectory_loss = self.trajectory_loss_module(
+                latent_embeddings,
+                latent_mask,
+            )
+            loss = task_loss + self.trajectory_loss_factor * trajectory_loss
+
+        return Outputs(
+            loss=loss,
+            inputs_embeds=inputs_embeds,
+            logits=logits,
+            trajectory_loss=trajectory_loss,
+            task_loss=task_loss,
+            latent_embeddings=latent_embeddings,
+            latent_mask=latent_mask,
+            trajectory_stats=trajectory_stats,
+        )
 
     def train(self):
         self.base_causallm.train()
@@ -188,6 +277,7 @@ class Coconut(nn.Module):
         attention_mask,  # attention_mask is not used
         max_new_tokens=16,
         output_embedding=False,
+        output_trajectory=False,
         synced_gpus=False,
         **kwargs
     ):
@@ -206,8 +296,11 @@ class Coconut(nn.Module):
             torch.arange(
                 0, input_ids.shape[1], dtype=torch.long, device=input_ids.device
             ).reshape(1, -1),
+            output_trajectory=output_trajectory,
         )
         inputs_embeds = outputs.inputs_embeds
+        latent_embeddings = outputs.latent_embeddings
+        latent_mask = outputs.latent_mask
 
         # get the first token using the current hidden state
         next_token = torch.argmax(outputs.logits[0, -1]).item()
@@ -238,12 +331,22 @@ class Coconut(nn.Module):
                 self.gen_forward_cnt += 1
                 _ = self.base_causallm(inputs_embeds=new_inputs_embeds)
 
+        token_tensor = torch.tensor(tokens).view(1, -1)
+        if output_embedding and output_trajectory:
+            return (
+                token_tensor,
+                new_inputs_embeds,
+                latent_embeddings,
+                latent_mask,
+            )
+        if output_trajectory:
+            return token_tensor, latent_embeddings, latent_mask
         if output_embedding:
             # for analysis purpose
-            return torch.tensor(tokens).view(1, -1), new_inputs_embeds
+            return token_tensor, new_inputs_embeds
 
         else:
-            return torch.tensor(tokens).view(1, -1)
+            return token_tensor
 
 
 class CoconutGPT_Same_Word_Embedding(nn.Module):
