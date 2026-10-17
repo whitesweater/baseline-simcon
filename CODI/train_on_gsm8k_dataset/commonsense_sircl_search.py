@@ -577,6 +577,91 @@ def report(plan):
     return counts
 
 
+def audit_external_runs():
+    base = ROOT / "CODI_rebuttal_runs/rebuttal_20260325"
+    tags = [
+        "length_gap_A_12ep_seed11_2gpu_20261018_v1",
+        "length_gap_A_12ep_seed11_4gpu_20261018_v1",
+        "commonsense_codi_sircl_lambda0p1_12ep_seed11_20261018_v1",
+    ]
+    statuses, results, alerts = [], [], []
+    for tag in tags:
+        directory = base / tag
+        for path in sorted((directory / "container_status").glob("*.json")):
+            value = json.loads(path.read_text())
+            statuses.append({"stage": tag, **value})
+            if value.get("status") == "failed":
+                alerts.append(
+                    {
+                        "stage": tag,
+                        "experiment": value.get("experiment"),
+                        "reason": "training_failed",
+                    }
+                )
+        for path in sorted(
+            (directory / "evaluation").glob("*/final_epoch/summary/all_results.csv")
+        ):
+            with path.open(newline="") as handle:
+                for row in csv.DictReader(handle):
+                    results.append(
+                        {"stage": tag, "experiment": path.parents[3].name, **row}
+                    )
+        for path in sorted((directory / "runs").glob("*/status.txt")):
+            record = dict(
+                line.split("=", 1)
+                for line in path.read_text().splitlines()
+                if "=" in line
+            )
+            if record.get("status") == "completed":
+                checkpoint = Path(record["final_checkpoint"])
+                if (
+                    not (checkpoint / "pytorch_model.bin").is_file()
+                    or not (checkpoint / "trainer_state.json").is_file()
+                ):
+                    alerts.append(
+                        {
+                            "stage": tag,
+                            "experiment": path.parent.name,
+                            "reason": "completed_run_missing_checkpoint",
+                        }
+                    )
+    for path in (STAGE / "workers").glob("*.json"):
+        value = json.loads(path.read_text())
+        statuses.append({"stage": "search_worker", **value})
+    queue = subprocess.run(
+        ["squeue", "-r", "-u", "yhao481", "-o", "%i|%j|%T|%b|%M|%R"],
+        capture_output=True,
+        text=True,
+        timeout=20,
+    )
+    monitor = STAGE / "monitor"
+    monitor.mkdir(parents=True, exist_ok=True)
+    (monitor / "slurm_queue.txt").write_text(queue.stdout + queue.stderr)
+    accounting = subprocess.run(
+        [
+            "sacct",
+            "-X",
+            "-n",
+            "-P",
+            "-j",
+            "13158897",
+            "--format=JobID,State,Elapsed,ExitCode",
+        ],
+        capture_output=True,
+        text=True,
+        timeout=20,
+    )
+    (monitor / "slurm_accounting.txt").write_text(accounting.stdout + accounting.stderr)
+    for line in accounting.stdout.splitlines():
+        if any(
+            word in line for word in ["FAILED", "OUT_OF_MEMORY", "NODE_FAIL", "TIMEOUT"]
+        ):
+            alerts.append({"stage": "Slurm 13158897", "reason": line})
+    write(monitor / "external_status.json", {"checked_at": now(), "statuses": statuses})
+    write(monitor / "completed_external_results.json", results)
+    write(monitor / "alerts.json", alerts)
+
+
 def watch():
     write(
         STAGE / "monitor/search_monitor_handle.json",
@@ -588,6 +673,7 @@ def watch():
             maybe_add_fine(plan)
             refill_seeds(plan)
             counts = report(plan)
+            audit_external_runs()
         print(now(), counts, flush=True)
         subprocess.run(["sleep", "1800"], check=True)
 
