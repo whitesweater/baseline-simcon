@@ -1,0 +1,36 @@
+# CommonsenseQA SIRCL 结果与 lambda=0.1 复验
+
+本轮仅新训练 **CODI+SIRCL T16/T32** 两组（A07/A08），将 trajectory_loss_factor 从 0.05 改为 0.1。CODI 基线 A05/A06 直接复用现有结果，不安排训练。旧结果完整保留。
+
+## 已核验的结果
+
+均为 LLaMA-3.2-1B-Instruct、seed 11、CommonsenseQA-CoT 训练与 validation=1221 评测。
+
+| 方法 | T16 | T32 | Epoch | SIRCL lambda |
+| --- | ---: | ---: | ---: | --- |
+| SIM-CoT | 69.94% | 71.74% | 10 | 未启用 |
+| SIM-CoT+SIRCL | 71.66% | 70.19% | 10 | 0.05 |
+| CODI | 66.83% | 71.01% | 12 | 未启用 |
+| CODI+SIRCL | 66.18% | 68.88% | 12 | 0.05 |
+
+SIM-CoT+SIRCL 两组结果均已存在，按“缺失才补跑”的要求不重跑。原始结果分别位于 `commonsense_llama1b_simcot_sircl_latent_budget_v1/results/latent16/summary/all_results.csv` 和 `latent32/summary/all_results.csv`。权重均已核验存在，原训练参数为 lambda=0.05、R=6/10，checkpoint epoch=10、step=580、decoder 开启。
+
+SIM-CoT 基线结果位于 `commonsense_llama1b_simcot_latent_budget_v1/results_posthoc_debug/latent{16,32}/summary/all_results.csv`。上述相对路径均在 `CODI_rebuttal_runs/rebuttal_20260325/` 下。SIM-CoT 与 CODI 的历史 epoch 不同，比较时保留这个预算差异，不据此自动重训。
+
+## CODI+SIRCL 的 lambda=0.1 两组新训练
+
+除 SIRCL 权重和独立记录路径之外，保持上一轮完全相同的协议：seed 11、12 epoch、每组两卡、per-GPU batch 32、accumulation 2、global batch 128、lr 0.0008、LoRA r128/alpha32、distill factor 20、max_token_num 200、decoder=False。T16/T32 的 R 分别保持 6/10。复用同一分词缓存，过滤后训练样本 7366 条，目标 696 optimizer steps；最终固定 epoch 12 checkpoint，自动评测 1221 条验证集。
+
+容器 a800_4_4 运行 A07 T16，a800_4_1 运行 A08 T32；均使用物理卡 2,3，与对应上一轮 SIRCL 的卡位一致。两个容器启动前均确认空闲。数学长任务及 Slurm 数组 13158897 保持原样。
+
+`commonsense_codi_sircl_lambda01.py` 固定只接受 A07/A08，拒绝基线 A05/A06。它从 hash 校验通过的原启动入口生成独立执行快照，只替换 lambda 和输出路径，不编辑在用的原启动文件。逐项 dry-run 对比已确认其他全部训练参数一致。
+
+新实验树：`CODI_rebuttal_runs/rebuttal_20260325/commonsense_codi_sircl_lambda0p1_12ep_seed11_20261018_v1/`。
+
+- `baseline_references.json`：复用的两组 CODI 基线与原结果路径。
+- `container_handles/<container>.json`：精确 PID、GPU UUID、源码 hash。
+- `container_status/A07.json`、`A08.json`：状态及每 30 秒心跳。
+- `container_logs/A07.log`、`A08.log`：完整训练日志。
+- `monitor/STATUS.md`：两组新训练的实时进度；`monitor/monitor.log` 为持久日志。
+- `runs/<ID>/resolved_config.json`：实际训练参数；`code/`：执行快照与 lambda 变更 provenance。
+- `evaluation/<ID>/final_epoch/summary/all_results.csv`：最终评测。
