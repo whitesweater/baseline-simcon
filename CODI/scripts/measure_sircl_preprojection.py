@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Measure SIRCL radii at the exact pre-projection training-loss site.
 
-The training loss uses six recurrent hidden states h_1, ..., h_6 before the
+The training loss uses recurrent hidden states h_1, ..., h_T before the
 learned projection.  This probe intentionally excludes the initial question
 state and never uses projected states when computing the centroid or radii.
 """
@@ -22,8 +22,8 @@ CODI_ROOT = Path(__file__).resolve().parents[1]
 if str(CODI_ROOT) not in sys.path:
     sys.path.insert(0, str(CODI_ROOT))
 
-from src.model import ModelArguments, TrainingArguments
-from test_multi_dataset import MultiDatasetEvaluator
+from src.model import ModelArguments, TrainingArguments  # noqa: E402
+from test_multi_dataset import MultiDatasetEvaluator  # noqa: E402
 
 
 def parse_args() -> argparse.Namespace:
@@ -31,7 +31,13 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--model-label", required=True)
     parser.add_argument("--model-name-or-path", required=True)
     parser.add_argument("--ckpt-dir", required=True)
-    parser.add_argument("--dataset-json", required=True)
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument("--dataset-json")
+    source.add_argument(
+        "--tokenized-inputs-json",
+        help="Exact training encoder token IDs, including BOT",
+    )
+    parser.add_argument("--dataset-label", default="GSM8K test")
     parser.add_argument("--probe-output-dir", required=True)
     parser.add_argument("--use-decoder", action="store_true")
     parser.add_argument("--batch-size", type=int, default=64)
@@ -66,7 +72,9 @@ def load_questions(path: Path, expected_samples: int) -> list[str]:
         raise ValueError(
             f"Expected a dict with a question list in {path}, got {type(payload).__name__}"
         )
-    questions = [str(question).strip().replace("  ", " ") for question in payload["question"]]
+    questions = [
+        str(question).strip().replace("  ", " ") for question in payload["question"]
+    ]
     if len(questions) != expected_samples:
         raise ValueError(
             f"Expected {expected_samples} source samples, found {len(questions)} in {path}"
@@ -82,6 +90,43 @@ def as_float(value: torch.Tensor) -> float:
     return float(value.item())
 
 
+def load_tokenized_inputs(path: Path, expected_samples: int) -> list[list[int]]:
+    payload = json.loads(path.read_text())
+    sequences = payload.get("input_ids") if isinstance(payload, dict) else None
+    if not isinstance(sequences, list) or len(sequences) != expected_samples:
+        raise ValueError(f"Expected {expected_samples} tokenized source samples")
+    if any(
+        not isinstance(seq, list)
+        or not seq
+        or any(type(token) is not int or token < 0 for token in seq)
+        for seq in sequences
+    ):
+        raise ValueError(
+            "Tokenized inputs must be nonempty lists of nonnegative integers"
+        )
+    return sequences
+
+
+def prepare_tokenized_batches(sequences, batch_size, pad_token_id, bot_id, device):
+    if any(seq[-1] != bot_id for seq in sequences):
+        raise ValueError("Every training encoder input must end with BOT")
+    batches = []
+    for start in range(0, len(sequences), batch_size):
+        chunk = sequences[start : start + batch_size]
+        width = max(map(len, chunk))
+        ids = torch.full(
+            (len(chunk), width), pad_token_id, dtype=torch.long, device=device
+        )
+        mask = torch.zeros_like(ids)
+        for row, sequence in enumerate(chunk):
+            ids[row, -len(sequence) :] = torch.tensor(
+                sequence, dtype=torch.long, device=device
+            )
+            mask[row, -len(sequence) :] = 1
+        batches.append({"input_ids": ids, "attention_mask": mask})
+    return batches
+
+
 def main() -> None:
     args = parse_args()
     if not torch.cuda.is_available():
@@ -89,10 +134,14 @@ def main() -> None:
 
     output_dir = Path(args.probe_output_dir).resolve()
     output_dir.mkdir(parents=True, exist_ok=True)
-    questions = load_questions(Path(args.dataset_json), args.expected_source_samples)
-    source_sample_count = len(questions)
+    source_path = Path(args.tokenized_inputs_json or args.dataset_json)
+    if args.tokenized_inputs_json:
+        inputs = load_tokenized_inputs(source_path, args.expected_source_samples)
+    else:
+        inputs = load_questions(source_path, args.expected_source_samples)
+    source_sample_count = len(inputs)
     if args.max_samples:
-        questions = questions[: args.max_samples]
+        inputs = inputs[: args.max_samples]
 
     torch.manual_seed(11)
     torch.cuda.manual_seed_all(11)
@@ -125,7 +174,16 @@ def main() -> None:
 
     evaluator = MultiDatasetEvaluator(model_args, training_args)
     evaluator.load_model()
-    batches = evaluator._prepare_batches(questions, args.batch_size)
+    if args.tokenized_inputs_json:
+        batches = prepare_tokenized_batches(
+            inputs,
+            args.batch_size,
+            evaluator.model.pad_token_id,
+            evaluator.model.bot_id,
+            "cuda",
+        )
+    else:
+        batches = evaluator._prepare_batches(inputs, args.batch_size)
 
     all_distances: list[torch.Tensor] = []
     per_sample_mean: list[torch.Tensor] = []
@@ -183,15 +241,19 @@ def main() -> None:
                         "model": args.model_label,
                         "sample_index": sample_index,
                         "latent_index": latent_index + 1,
-                        "radius": float(distances_cpu[local_index, latent_index].item()),
-                        "active_at_R": int(active_cpu[local_index, latent_index].item()),
+                        "radius": float(
+                            distances_cpu[local_index, latent_index].item()
+                        ),
+                        "active_at_R": int(
+                            active_cpu[local_index, latent_index].item()
+                        ),
                         "slack": float(slacks_cpu[local_index, latent_index].item()),
                     }
                 )
         sample_offset += batch_size
         print(
             f"[Probe] {args.model_label}: batch {batch_index + 1}/{len(batches)}, "
-            f"samples={sample_offset}/{len(questions)}",
+            f"samples={sample_offset}/{len(inputs)}",
             flush=True,
         )
 
@@ -202,7 +264,7 @@ def main() -> None:
     active = distances > args.radius
 
     per_step = []
-    distance_matrix = distances.reshape(len(questions), args.num_latent)
+    distance_matrix = distances.reshape(len(inputs), args.num_latent)
     for latent_index in range(args.num_latent):
         values = distance_matrix[:, latent_index]
         step_slack = torch.clamp(values - args.radius, min=0.0)
@@ -231,12 +293,15 @@ def main() -> None:
         "model": args.model_label,
         "base_model": os.path.realpath(args.model_name_or_path),
         "checkpoint": os.path.realpath(args.ckpt_dir),
-        "dataset": "GSM8K test",
-        "dataset_source": os.path.realpath(args.dataset_json),
+        "dataset": args.dataset_label,
+        "dataset_source": os.path.realpath(source_path),
+        "input_mode": (
+            "exact_training_encoder_ids" if args.tokenized_inputs_json else "questions"
+        ),
         "source_sample_count": source_sample_count,
-        "evaluated_sample_count": len(questions),
+        "evaluated_sample_count": len(inputs),
         "representation": "pre_projection_recurrent_hidden_states",
-        "states": "h_1,...,h_6; initial question state excluded",
+        "states": f"h_1,...,h_{args.num_latent}; initial question state excluded",
         "num_latent_states_per_sample": args.num_latent,
         "num_state_terms": int(distances.numel()),
         "radius_threshold": args.radius,
