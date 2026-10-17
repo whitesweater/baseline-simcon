@@ -687,6 +687,7 @@ def aggregate_completed_results(plan):
             rows.append(
                 {
                     "run_id": f"{tag}/latent{tokens}",
+                    "dataset": "commonsense",
                     "method": method,
                     "tokens": tokens,
                     "lambda": 0.05 if enabled else "",
@@ -703,8 +704,6 @@ def aggregate_completed_results(plan):
         (STAGE / "monitor/completed_external_results.json").read_text()
     )
     for metric in external:
-        if metric["dataset"] != "commonsense":
-            continue
         config_path = (
             base
             / metric["stage"]
@@ -717,7 +716,8 @@ def aggregate_completed_results(plan):
         enabled = training["use_trajectory_consistency"]
         rows.append(
             {
-                "run_id": f"{metric['stage']}/{metric['experiment']}",
+                "run_id": f"{metric['stage']}/{metric['experiment']}/{metric['dataset']}",
+                "dataset": metric["dataset"],
                 "method": config["method"],
                 "tokens": training["num_latent"],
                 "lambda": training["trajectory_loss_factor"] if enabled else "",
@@ -743,6 +743,7 @@ def aggregate_completed_results(plan):
         rows.append(
             {
                 "run_id": trial["id"],
+                "dataset": "commonsense",
                 "method": (
                     "SIM-CoT+SIRCL" if trial["method"] == "simcot" else "CODI+SIRCL"
                 ),
@@ -765,20 +766,20 @@ def aggregate_completed_results(plan):
         writer.writerows(rows)
     temporary.replace(path)
     lines = [
-        "# Completed CommonsenseQA results",
+        "# Completed experiment results",
         "",
         f"Updated: {now()}",
         "",
         "Historical SIM-CoT: 10 epochs; CODI continuation: 12 epochs; new search: 15 epochs.",
         "",
-        "| Method | T | Lambda | R | Seed | Epoch | Accuracy | Correct | Run |",
-        "| --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+        "| Dataset | Method | T | Lambda | R | Seed | Epoch | Accuracy | Correct | Run |",
+        "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
     ]
     for row in sorted(
         rows, key=lambda r: (r["method"], r["tokens"], r["epochs"], -r["accuracy"])
     ):
         lines.append(
-            f"| {row['method']} | {row['tokens']} | {row['lambda']} | {row['radius']} | {row['seed']} | {row['epochs']} | {row['accuracy']:.2%} | {row['correct']}/{row['total']} | {row['run_id']} |"
+            f"| {row['dataset']} | {row['method']} | {row['tokens']} | {row['lambda']} | {row['radius']} | {row['seed']} | {row['epochs']} | {row['accuracy']:.2%} | {row['correct']}/{row['total']} | {row['run_id']} |"
         )
     (STAGE / "monitor/COMPLETED_RESULTS.md").write_text("\n".join(lines) + "\n")
 
