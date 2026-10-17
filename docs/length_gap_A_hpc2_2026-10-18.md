@@ -19,6 +19,20 @@
 
 三个容器已验证：共享代码 hash 相同、A800-SXM4-80GB 共 16 张且启动前空闲；共享 .venv 为 torch 2.9.1+cu128、transformers 4.57.5、peft 0.18.1。容器内真实 CUDA 张量运算通过，离线 CommonsenseQA 数据读出 train=8196、validation=1221。
 
+## 实际进程
+
+2026-10-18 00:16（Asia/Shanghai）已启动全部八组正式训练，源码提交 `bd969eb`。各组均已写出实际配置，启动时核对为 2 GPU、batch 32、accumulation 2、12 epoch、seed 11、decoder 关闭。
+
+| 容器 | 实验与后台主进程 PID |
+| --- | --- |
+| a800_8 | A01=1771；A03=1772；A02=1773；A04=1774 |
+| a800_4_4 | A05=1662；A07=1663 |
+| a800_4_1 | A06=1663；A08=1664 |
+
+PID 属于各自容器命名空间。汇总监控进程运行于 a800_8，PID=2119，每分钟写入状态。训练结束后入口自动校验最终 checkpoint 并评测。
+
+实际复用缓存过滤后样本数：GSM8K-Aug=383820；CommonsenseQA-CoT=7366。每 epoch 优化器步数分别为 2999 和 58，完整 12 epoch 分别为 35988 和 696 步。
+
 ## 启动与记录
 
 代码与数据均使用现有共享目录，无迁移。训练调用现有 `train_llama1b_nodecoder.sh --experiment A01` 等入口。global batch 保持 128 = 2 GPU × batch 32 × accumulation 2；训练目标与已批准参数见 [审批单](length_gap_approval_2026-10-17.md)。固定评测第 12 epoch 的最终 checkpoint，GSM8K 每模型四份数据集评测，CommonsenseQA 每模型一份，共 20 份最终评测。
