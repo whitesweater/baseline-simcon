@@ -79,6 +79,10 @@ def save_json(path, value):
 
 
 def promote(stage, handles, protocol):
+    if (stage / "monitor/APPROVAL_REQUIRED.txt").exists():
+        raise PermissionError(
+            "User approval is required before submitting this experiment stage"
+        )
     root = Path(protocol["project_root"])
     for name, expected in protocol["source_sha256"].items():
         if hashlib.sha256((root / name).read_bytes()).hexdigest() != expected:

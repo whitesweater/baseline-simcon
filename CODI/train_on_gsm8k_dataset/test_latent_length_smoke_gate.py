@@ -80,3 +80,19 @@ def test_promotion_marker_prevents_duplicate_formal_submissions(tmp_path, monkey
     with pytest.raises(FileExistsError):
         promote_latent_lengths.promote(stage, handles, protocol)
     assert len(submissions) == 1
+
+
+def test_user_approval_hold_blocks_submission_before_other_checks(
+    tmp_path, monkeypatch
+):
+    (tmp_path / "monitor").mkdir()
+    (tmp_path / "monitor/APPROVAL_REQUIRED.txt").write_text(
+        "Await explicit user approval"
+    )
+    monkeypatch.setattr(
+        promote_latent_lengths,
+        "run",
+        lambda _: pytest.fail("Slurm must not be called while approval is pending"),
+    )
+    with pytest.raises(PermissionError, match="User approval"):
+        promote_latent_lengths.promote(tmp_path, {}, {})

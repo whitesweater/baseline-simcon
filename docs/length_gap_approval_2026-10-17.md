@@ -1,0 +1,112 @@
+# 多长度缺口补齐审批单
+
+状态：**待用户审批，不提交新作业。** 多 seed 扩展降级为后续工作。
+此前自动提交进程已停止，正式数组 `730050` 的 12 个待运行任务已全部撤回；无本轮正式训练在运行。
+两个已完成的 GPU smoke 仅验证两步训练及评测，不算完整实验结果。
+
+## 统计范围与结论
+
+本轮先按 **LLaMA-3.2-1B-Instruct、seed 11、T=16/32** 统计。
+每条 baseline 均包括原版和 +SIRCL：SIM-CoT 为 `use_decoder=True`，CODI 为 `use_decoder=False`。
+不把多 seed、其他 backbone 或新增 T=6 对照混进本次数量。
+
+- 新增方法/数据集覆盖缺口：**8 组，全部为 CODI / CODI+SIRCL**。
+- 若所有结果严格统一为已确定的 12 epoch：需再做 **8 组 SIM-CoT 系列口径补齐**，合计 **16 组训练**。
+- 建议先审批、执行 A01–A08，优先补此前没有的覆盖；B01–B08 单独批准后执行。
+  A 完成后，旧 SIM-CoT 结果仍只能作为历史参考，不能声称已经形成完整的统一 12-epoch 对照。
+
+“1 组实验”在这里指一次特定训练域、方法、长度、seed 的训练。
+同一 checkpoint 的多个数据集评测不重复计为训练组数。
+
+## A：真正未覆盖的 8 组，建议优先
+
+所有行均为 seed 11、12 epoch；当前在所查仓库、已知下载权重目录及 HPC3 rebuttal 目录中未找到对应的完整训练结果。
+
+| ID | 训练域 | 方法 | T | Decoder | 动作 |
+| --- | --- | --- | ---: | --- | --- |
+| A01 | GSM8K-Aug | CODI | 16 | False | 新训练 |
+| A02 | GSM8K-Aug | CODI | 32 | False | 新训练 |
+| A03 | GSM8K-Aug | CODI+SIRCL | 16 | False | 新训练 |
+| A04 | GSM8K-Aug | CODI+SIRCL | 32 | False | 新训练 |
+| A05 | CommonsenseQA-CoT | CODI | 16 | False | 新训练 |
+| A06 | CommonsenseQA-CoT | CODI | 32 | False | 新训练 |
+| A07 | CommonsenseQA-CoT | CODI+SIRCL | 16 | False | 新训练 |
+| A08 | CommonsenseQA-CoT | CODI+SIRCL | 32 | False | 新训练 |
+
+CODI 的历史推理长度 sweep 不能充当 T=16/32 训练：其原始训练参数为 T=6。
+GSM8K 训练的 CODI 在 CommonsenseQA 上输出数学答案的迁移评测，也不能充当 CommonsenseQA 训练实验。
+其他 backbone 的结果不填入这个 LLaMA-1B 矩阵。
+
+## B：已有覆盖，但需统一 12 epoch 的 8 组
+
+下列“重跑”指使用同一轮实现及预先确定的 12-epoch 日程从头训练，保留旧结果。
+不把旧 10-epoch cosine 日程之后追加两轮说成从头按 12 epoch 训练。
+
+| ID | 训练域 | 方法 | T | 现有证据 | 若统一 12 epoch |
+| --- | --- | --- | ---: | --- | --- |
+| B01 | GSM8K-Aug | SIM-CoT | 16 | 10 epoch 最终 checkpoint；GSM8K 52.77% | 重跑 |
+| B02 | GSM8K-Aug | SIM-CoT | 32 | 10 epoch 最终 checkpoint；GSM8K 47.54% | 重跑 |
+| B03 | GSM8K-Aug | SIM-CoT+SIRCL | 16 | 12 epoch 计划，当前选用 epoch 11；GSM8K 57.77% | 本轮统一重跑 |
+| B04 | GSM8K-Aug | SIM-CoT+SIRCL | 32 | 12 epoch 计划，当前选用 epoch 10；GSM8K 57.24% | 本轮统一重跑 |
+| B05 | CommonsenseQA-CoT | SIM-CoT | 16 | 10 epoch 最终 checkpoint；69.94% | 重跑 |
+| B06 | CommonsenseQA-CoT | SIM-CoT | 32 | 10 epoch 最终 checkpoint；71.74% | 重跑 |
+| B07 | CommonsenseQA-CoT | SIM-CoT+SIRCL | 16 | 10 epoch 最终 checkpoint；71.66% | 重跑 |
+| B08 | CommonsenseQA-CoT | SIM-CoT+SIRCL | 32 | 10 epoch 最终 checkpoint；70.19% | 重跑 |
+
+因此 CommonsenseQA 并非“所有方法都没有多长度结果”。四组旧 LLaMA-1B SIM-CoT 结果已逐一核验：
+`num_latent` 为 16/32、保存 epoch 为 10、step 为 580、seed 为 11；权重均含 decoder 参数。
+
+## 拟执行配置，提交前供审批
+
+| 项目 | 本轮建议值 |
+| --- | --- |
+| Backbone | LLaMA-3.2-1B-Instruct |
+| Seed | 11，其他 seed 暂缓 |
+| Epoch | 所有新训练均为 12 |
+| Global batch | 128：4 GPU × per-GPU 32 × accumulation 1 |
+| 优化器日程 | 沿用现有 Trainer：lr=8e-4、cosine、warmup_ratio=0.03、weight_decay=0.1、max_grad_norm=2 |
+| LoRA / projector | r=128、alpha=32；projector dim=2048；保持各方法原有目标，distill factor=20 |
+| 输入限制 | model_max_length=512、max_token_num=200；记录过滤后样本数与数据指纹 |
+| SIRCL（待本方案批准） | Euclidean；T=16 用 R=6，T=32 用 R=10；λ=0.05，沿用已核验的长链 SIM-CoT 配方并作为 CODI 的预先固定配置 |
+| 主结果 | 预先指定第 12 epoch 最终 checkpoint，不按测试集挑最优 checkpoint |
+| 评测 | greedy；`num_latent=inf_latent_iterations=T` |
+| 存储 | 新建单 seed 缺口补齐 run 树，不写入原多 seed 目录、不覆盖历史结果 |
+| 目标执行环境 | 拟沿用 HPC3 / acd_u；每任务 4 GPU、32 CPU、200G RAM、48 小时上限 |
+| 并发 | smoke 顺序执行；正式训练最多 2 任务，即最多 8 GPU |
+
+SIRCL 的 R 随 T 改变，这是沿用的长度配方，不是固定 R 的单因素长度实验。
+本轮不额外做 R/λ 搜索；如需改变这些值，应先修改这张审批单，不能在测试结果出来后选择。
+
+## 数据、评测数量及执行顺序
+
+- GSM8K-Aug：本地离线原始 train 为 385620 条；每个方法使用相同的数据版本与过滤规则。
+  每个最终模型评测 GSM8K / SVAMP / GSM-Hard / ASDiv，规模为 1319 / 200 / 1319 / 2305。
+- CommonsenseQA：使用已有 `zen-E/CommonsenseQA-GPT4omini` 的 CoT 数据，HPC3 离线已读出
+  train=8196、validation=1221。这里是该 CoT 子集，不能标成未核验的完整原始训练集。
+  每个方法必须在此训练集上训练，最终在对应 validation 评测。
+- A 阶段：8 次正式训练 + 20 份最终 checkpoint 的数据集评测。
+- B 阶段若批准：另 8 次正式训练 + 20 份数据集评测；完整矩阵共 16 次训练、40 份终期评测。
+
+审批后顺序：
+
+1. 参数化现有 CODI 无 decoder 入口，支持数据域、seed 11、T=16/32、12 epoch。
+   当前 `train_llama1b_nodecoder.sh` 固定 T=6，且只允许 seed 1/22、固定训练步数，不能原样提交。
+2. 生成 A01–A08 的逐项命令、独立目录和运行 manifest，核对方法、SIRCL 开关、长度、数据域和 epoch。
+   使用同一 Trainer / 数据处理流程，不改变模型核心逻辑。
+3. 对批准范围内的每个新配置做两步 GPU smoke，并核验一次对应域评测；A 阶段共 8 个短 smoke。
+   这些是运行检查，不计入 8 次完整训练，不写入正式结果目录。
+4. smoke 和数据审计通过后提交正式训练；优先 A05–A08（CommonsenseQA 缺口），再 A01–A04（GSM8K 缺口）。
+   失败时停止对应配置并报告，不自动修改超参数或换数据集。
+5. 每个完成任务记录固定最终 checkpoint、实际 epoch / step、训练时间、峰值显存和结果路径。
+   B 阶段只有另获批准才会执行；多 seed 不自动恢复。
+
+## 旧结果入口与审计材料
+
+- [原始长度结果索引](latent_token_results.md) 包含数学权重、重测结果和 CommonsenseQA 结果路径。
+- CommonsenseQA SIM-CoT：`CODI_rebuttal_runs/rebuttal_20260325/commonsense_llama1b_simcot_latent_budget_v1/results_posthoc_debug/latent{16,32}/summary/all_results.csv`。
+- CommonsenseQA SIM-CoT+SIRCL：`CODI_rebuttal_runs/rebuttal_20260325/commonsense_llama1b_simcot_sircl_latent_budget_v1/results/latent{16,32}/summary/all_results.csv`。
+- 本次 checkpoint 参数审计、HPC3 数据与停止自动提交的记录位于本地忽略目录
+  `CODI_rebuttal_runs/rebuttal_20260325/continuation_audit_20261017/`。
+- 机器可读逐项表：[length_gap_approval_2026-10-17.csv](length_gap_approval_2026-10-17.csv)。
+
+**待审批选择：先执行 A01–A08 共 8 组，或 A+B 共 16 组统一到 12 epoch。当前两者均未获本轮提交批准。**

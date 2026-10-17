@@ -1,5 +1,10 @@
 # LLaMA-1B 长度对照：统一 12 epoch
 
+**当前状态：按用户最新要求停止，先审批缺口补齐方案。** 原自动提交进程已停止；
+自动晋级产生的正式数组 `730050` 全部 12 个任务在 PENDING、运行时间为零时撤回，没有正式训练在运行。
+已完成的 smoke `729397` 产物保留，但两步 smoke 不计为完整训练结果。
+新的审批清单见 [length_gap_approval_2026-10-17.md](length_gap_approval_2026-10-17.md)。下文为此前计划及运行记录。
+
 用户已确定 baseline 和 SIRCL 均使用 12 epoch，并补做多 seed。当前矩阵为两种长度、两种方法、三个 seed，共 12 组。
 
 | 数组 task | 长度 | 方法 | seed | epoch | global batch | SIRCL R / λ |
