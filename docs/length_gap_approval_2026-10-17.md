@@ -11,9 +11,10 @@
 不把多 seed、其他 backbone 或新增 T=6 对照混进本次数量。
 
 - 新增方法/数据集覆盖缺口：**8 组，全部为 CODI / CODI+SIRCL**。
-- 若所有结果严格统一为已确定的 12 epoch：需再做 **8 组 SIM-CoT 系列口径补齐**，合计 **16 组训练**。
-- 建议先审批、执行 A01–A08，优先补此前没有的覆盖；B01–B08 单独批准后执行。
-  A 完成后，旧 SIM-CoT 结果仍只能作为历史参考，不能声称已经形成完整的统一 12-epoch 对照。
+- **本轮新训练审批范围为 A01–A08，共 8 组。** 新训练沿用已确认的 12 epoch。
+- B01–B08 为已有结果清单，**不安排重跑，不计入新训练数量**。
+  新实验使用 12 epoch，不等于追溯要求所有历史实验改成 12 epoch。
+  比较时记录实际训练预算；如将来确需同预算对照，再单独讨论，不能把它自动列为当前缺口。
 
 “1 组实验”在这里指一次特定训练域、方法、长度、seed 的训练。
 同一 checkpoint 的多个数据集评测不重复计为训练组数。
@@ -37,21 +38,25 @@ CODI 的历史推理长度 sweep 不能充当 T=16/32 训练：其原始训练�
 GSM8K 训练的 CODI 在 CommonsenseQA 上输出数学答案的迁移评测，也不能充当 CommonsenseQA 训练实验。
 其他 backbone 的结果不填入这个 LLaMA-1B 矩阵。
 
-## B：已有覆盖，但需统一 12 epoch 的 8 组
+## B：已有覆盖的 8 组，仅保留与核对
 
-下列“重跑”指使用同一轮实现及预先确定的 12-epoch 日程从头训练，保留旧结果。
-不把旧 10-epoch cosine 日程之后追加两轮说成从头按 12 epoch 训练。
+此前把 B 全部列为重跑，是将新实验的 12-epoch 要求扩大到了已有结果，现已撤回。
+CommonsenseQA 的四组 SIM-CoT / SIM-CoT+SIRCL 均为 10 epoch；不能说这一整组训练预算不一致。
+GSM8K 的原版为 10 epoch，SIRCL 原计划为 12 epoch；该差异单独记录，不自动触发重训。
 
-| ID | 训练域 | 方法 | T | 现有证据 | 若统一 12 epoch |
+| ID | 训练域 | 方法 | T | 现有证据 | 本轮动作 |
 | --- | --- | --- | ---: | --- | --- |
-| B01 | GSM8K-Aug | SIM-CoT | 16 | 10 epoch 最终 checkpoint；GSM8K 52.77% | 重跑 |
-| B02 | GSM8K-Aug | SIM-CoT | 32 | 10 epoch 最终 checkpoint；GSM8K 47.54% | 重跑 |
-| B03 | GSM8K-Aug | SIM-CoT+SIRCL | 16 | 12 epoch 计划，当前选用 epoch 11；GSM8K 57.77% | 本轮统一重跑 |
-| B04 | GSM8K-Aug | SIM-CoT+SIRCL | 32 | 12 epoch 计划，当前选用 epoch 10；GSM8K 57.24% | 本轮统一重跑 |
-| B05 | CommonsenseQA-CoT | SIM-CoT | 16 | 10 epoch 最终 checkpoint；69.94% | 重跑 |
-| B06 | CommonsenseQA-CoT | SIM-CoT | 32 | 10 epoch 最终 checkpoint；71.74% | 重跑 |
-| B07 | CommonsenseQA-CoT | SIM-CoT+SIRCL | 16 | 10 epoch 最终 checkpoint；71.66% | 重跑 |
-| B08 | CommonsenseQA-CoT | SIM-CoT+SIRCL | 32 | 10 epoch 最终 checkpoint；70.19% | 重跑 |
+| B01 | GSM8K-Aug | SIM-CoT | 16 | 10 epoch 最终 checkpoint；GSM8K 52.77% | 保留并复用 |
+| B02 | GSM8K-Aug | SIM-CoT | 32 | 10 epoch 最终 checkpoint；GSM8K 47.54% | 保留并复用 |
+| B03 | GSM8K-Aug | SIM-CoT+SIRCL | 16 | 12 epoch 计划，当前选用 epoch 11；GSM8K 57.77% | 只读核对原有最终 checkpoint |
+| B04 | GSM8K-Aug | SIM-CoT+SIRCL | 32 | 12 epoch 计划，当前选用 epoch 10；GSM8K 57.24% | 只读核对原有最终 checkpoint |
+| B05 | CommonsenseQA-CoT | SIM-CoT | 16 | 10 epoch 最终 checkpoint；69.94% | 保留并复用 |
+| B06 | CommonsenseQA-CoT | SIM-CoT | 32 | 10 epoch 最终 checkpoint；71.74% | 保留并复用 |
+| B07 | CommonsenseQA-CoT | SIM-CoT+SIRCL | 16 | 10 epoch 最终 checkpoint；71.66% | 保留并复用 |
+| B08 | CommonsenseQA-CoT | SIM-CoT+SIRCL | 32 | 10 epoch 最终 checkpoint；70.19% | 保留并复用 |
+
+选中 checkpoint 位于第 10/11 epoch，只说明当前核验了这些文件，不能证明原始训练未完成。
+如找到已有第 12 epoch checkpoint，先核对及补评测；找不到也不在本轮自行决定重训。
 
 因此 CommonsenseQA 并非“所有方法都没有多长度结果”。四组旧 LLaMA-1B SIM-CoT 结果已逐一核验：
 `num_latent` 为 16/32、保存 epoch 为 10、step 为 580、seed 为 11；权重均含 decoder 参数。
@@ -85,7 +90,7 @@ SIRCL 的 R 随 T 改变，这是沿用的长度配方，不是固定 R 的单�
   train=8196、validation=1221。这里是该 CoT 子集，不能标成未核验的完整原始训练集。
   每个方法必须在此训练集上训练，最终在对应 validation 评测。
 - A 阶段：8 次正式训练 + 20 份最终 checkpoint 的数据集评测。
-- B 阶段若批准：另 8 次正式训练 + 20 份数据集评测；完整矩阵共 16 次训练、40 份终期评测。
+- B 清单：0 次新训练；只读核对已有产物。若发现具体评测文件缺失，再单列需要补的评测任务。
 
 审批后顺序：
 
@@ -98,7 +103,7 @@ SIRCL 的 R 随 T 改变，这是沿用的长度配方，不是固定 R 的单�
 4. smoke 和数据审计通过后提交正式训练；优先 A05–A08（CommonsenseQA 缺口），再 A01–A04（GSM8K 缺口）。
    失败时停止对应配置并报告，不自动修改超参数或换数据集。
 5. 每个完成任务记录固定最终 checkpoint、实际 epoch / step、训练时间、峰值显存和结果路径。
-   B 阶段只有另获批准才会执行；多 seed 不自动恢复。
+   不自动重跑 B 清单；多 seed 不自动恢复。
 
 ## 旧结果入口与审计材料
 
@@ -109,4 +114,4 @@ SIRCL 的 R 随 T 改变，这是沿用的长度配方，不是固定 R 的单�
   `CODI_rebuttal_runs/rebuttal_20260325/continuation_audit_20261017/`。
 - 机器可读逐项表：[length_gap_approval_2026-10-17.csv](length_gap_approval_2026-10-17.csv)。
 
-**待审批选择：先执行 A01–A08 共 8 组，或 A+B 共 16 组统一到 12 epoch。当前两者均未获本轮提交批准。**
+**待审批范围：A01–A08 共 8 组新训练。B01–B08 保留既有结果，不安排重跑；当前仍未提交新作业。**

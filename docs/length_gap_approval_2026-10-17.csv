@@ -1,17 +1,17 @@
-id,phase,training_domain,data_name,method,num_latent,seed,epochs,use_decoder,use_sircl,radius,lambda,action,existing_status,final_eval_datasets,approval
-A01,A,gsm8k,icot,codi,16,11,12,False,False,,,new_training,No matching LLaMA-1B long-training result found in audited locations,gsm8k svamp gsm-hard asdiv,pending_user_approval
-A02,A,gsm8k,icot,codi,32,11,12,False,False,,,new_training,No matching LLaMA-1B long-training result found in audited locations,gsm8k svamp gsm-hard asdiv,pending_user_approval
-A03,A,gsm8k,icot,codi_sircl,16,11,12,False,True,6,0.05,new_training,No matching LLaMA-1B long-training result found in audited locations,gsm8k svamp gsm-hard asdiv,pending_user_approval
-A04,A,gsm8k,icot,codi_sircl,32,11,12,False,True,10,0.05,new_training,No matching LLaMA-1B long-training result found in audited locations,gsm8k svamp gsm-hard asdiv,pending_user_approval
-A05,A,commonsenseqa,commonsense,codi,16,11,12,False,False,,,new_training,No matching LLaMA-1B long-training result found in audited locations,commonsense,pending_user_approval
-A06,A,commonsenseqa,commonsense,codi,32,11,12,False,False,,,new_training,No matching LLaMA-1B long-training result found in audited locations,commonsense,pending_user_approval
-A07,A,commonsenseqa,commonsense,codi_sircl,16,11,12,False,True,6,0.05,new_training,No matching LLaMA-1B long-training result found in audited locations,commonsense,pending_user_approval
-A08,A,commonsenseqa,commonsense,codi_sircl,32,11,12,False,True,10,0.05,new_training,No matching LLaMA-1B long-training result found in audited locations,commonsense,pending_user_approval
-B01,B,gsm8k,icot,simcot,16,11,12,True,False,,,fresh_12epoch_training_if_approved,Verified 10-epoch final checkpoint and evaluation,gsm8k svamp gsm-hard asdiv,pending_user_approval
-B02,B,gsm8k,icot,simcot,32,11,12,True,False,,,fresh_12epoch_training_if_approved,Verified 10-epoch final checkpoint and evaluation,gsm8k svamp gsm-hard asdiv,pending_user_approval
-B03,B,gsm8k,icot,simcot_sircl,16,11,12,True,True,6,0.05,fresh_12epoch_training_if_approved,12-epoch plan; only selected epoch 11 checkpoint verified,gsm8k svamp gsm-hard asdiv,pending_user_approval
-B04,B,gsm8k,icot,simcot_sircl,32,11,12,True,True,10,0.05,fresh_12epoch_training_if_approved,12-epoch plan; only selected epoch 10 checkpoint verified,gsm8k svamp gsm-hard asdiv,pending_user_approval
-B05,B,commonsenseqa,commonsense,simcot,16,11,12,True,False,,,fresh_12epoch_training_if_approved,Verified 10-epoch final checkpoint and evaluation,commonsense,pending_user_approval
-B06,B,commonsenseqa,commonsense,simcot,32,11,12,True,False,,,fresh_12epoch_training_if_approved,Verified 10-epoch final checkpoint and evaluation,commonsense,pending_user_approval
-B07,B,commonsenseqa,commonsense,simcot_sircl,16,11,12,True,True,6,0.05,fresh_12epoch_training_if_approved,Verified 10-epoch final checkpoint and evaluation,commonsense,pending_user_approval
-B08,B,commonsenseqa,commonsense,simcot_sircl,32,11,12,True,True,10,0.05,fresh_12epoch_training_if_approved,Verified 10-epoch final checkpoint and evaluation,commonsense,pending_user_approval
+id,phase,training_domain,data_name,method,num_latent,seed,epochs,record_type,use_decoder,use_sircl,radius,lambda,action,existing_status,final_eval_datasets,approval
+A01,A,gsm8k,icot,codi,16,11,12,proposed_new_training,False,False,,,new_training,No matching LLaMA-1B long-training result found in audited locations,gsm8k svamp gsm-hard asdiv,pending_user_approval
+A02,A,gsm8k,icot,codi,32,11,12,proposed_new_training,False,False,,,new_training,No matching LLaMA-1B long-training result found in audited locations,gsm8k svamp gsm-hard asdiv,pending_user_approval
+A03,A,gsm8k,icot,codi_sircl,16,11,12,proposed_new_training,False,True,6,0.05,new_training,No matching LLaMA-1B long-training result found in audited locations,gsm8k svamp gsm-hard asdiv,pending_user_approval
+A04,A,gsm8k,icot,codi_sircl,32,11,12,proposed_new_training,False,True,10,0.05,new_training,No matching LLaMA-1B long-training result found in audited locations,gsm8k svamp gsm-hard asdiv,pending_user_approval
+A05,A,commonsenseqa,commonsense,codi,16,11,12,proposed_new_training,False,False,,,new_training,No matching LLaMA-1B long-training result found in audited locations,commonsense,pending_user_approval
+A06,A,commonsenseqa,commonsense,codi,32,11,12,proposed_new_training,False,False,,,new_training,No matching LLaMA-1B long-training result found in audited locations,commonsense,pending_user_approval
+A07,A,commonsenseqa,commonsense,codi_sircl,16,11,12,proposed_new_training,False,True,6,0.05,new_training,No matching LLaMA-1B long-training result found in audited locations,commonsense,pending_user_approval
+A08,A,commonsenseqa,commonsense,codi_sircl,32,11,12,proposed_new_training,False,True,10,0.05,new_training,No matching LLaMA-1B long-training result found in audited locations,commonsense,pending_user_approval
+B01,B,gsm8k,icot,simcot,16,11,10,existing_result_inventory,True,False,,,reuse_existing_results,Verified 10-epoch final checkpoint and evaluation,gsm8k svamp gsm-hard asdiv,no_training_requested
+B02,B,gsm8k,icot,simcot,32,11,10,existing_result_inventory,True,False,,,reuse_existing_results,Verified 10-epoch final checkpoint and evaluation,gsm8k svamp gsm-hard asdiv,no_training_requested
+B03,B,gsm8k,icot,simcot_sircl,16,11,12,existing_result_inventory,True,True,6,0.05,read_only_final_checkpoint_audit,12-epoch plan; only selected epoch 11 checkpoint verified,gsm8k svamp gsm-hard asdiv,no_training_requested
+B04,B,gsm8k,icot,simcot_sircl,32,11,12,existing_result_inventory,True,True,10,0.05,read_only_final_checkpoint_audit,12-epoch plan; only selected epoch 10 checkpoint verified,gsm8k svamp gsm-hard asdiv,no_training_requested
+B05,B,commonsenseqa,commonsense,simcot,16,11,10,existing_result_inventory,True,False,,,reuse_existing_results,Verified 10-epoch final checkpoint and evaluation,commonsense,no_training_requested
+B06,B,commonsenseqa,commonsense,simcot,32,11,10,existing_result_inventory,True,False,,,reuse_existing_results,Verified 10-epoch final checkpoint and evaluation,commonsense,no_training_requested
+B07,B,commonsenseqa,commonsense,simcot_sircl,16,11,10,existing_result_inventory,True,True,6,0.05,reuse_existing_results,Verified 10-epoch final checkpoint and evaluation,commonsense,no_training_requested
+B08,B,commonsenseqa,commonsense,simcot_sircl,32,11,10,existing_result_inventory,True,True,10,0.05,reuse_existing_results,Verified 10-epoch final checkpoint and evaluation,commonsense,no_training_requested
