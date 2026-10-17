@@ -43,3 +43,7 @@
 监控入口：新实验树 `monitor/deferred_a800_4_4.md` 和 `monitor/deferred_a800_4_1.md`，对应 JSON 含 PID、hostname、等待列表、当前任务及退出码；后台日志为 `monitor/dispatcher_<container>.log`，训练日志为 `container_logs/<ID>.log`。
 
 验证：逐项对比四卡与两卡的全部训练参数，确认仅资源与独立输出路径变化；覆盖原任务未结束、显存仍占用、有残留计算进程及 GPU 数量不足时禁止接续的条件。正式四卡训练在前序任务完成后执行。
+
+## 已运行的接续进程
+
+2026-10-18 00:34（Asia/Shanghai）两个后台接续进程已启动并核验存活：a800_4_4 PID=3109，a800_4_1 PID=3104，父进程均为容器 init。当前状态为 `waiting_for_commonsense`，尚未占用 GPU；心跳每 30 秒更新。启动代码提交为 `2c05568`。原八组继续推进训练，原两卡启动文件 SHA256 校验保持一致。当前没有另外新增 Slurm 作业。
