@@ -3,23 +3,18 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CODI_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
-# shellcheck disable=SC1091
-source "${CODI_DIR}/config.env" || { echo "Error: config.env not found. Copy config.env.example to config.env and configure."; exit 1; }
-# shellcheck disable=SC1091
-source "${SCRIPT_DIR}/env.sh"
-# shellcheck disable=SC1091
-source "${CODI_VENV_PATH}" || { echo "Error: CODI_VENV_PATH is invalid: ${CODI_VENV_PATH}"; exit 1; }
-
-VARIANT="${CODI_METHOD_VARIANT:-simcon}"
+VARIANT_OVERRIDE=""
 FORCE_SINGLE_GPU=0
+DRY_RUN=0
 PER_DEVICE_BATCH_OVERRIDE=""
 GRAD_ACC_OVERRIDE=""
 NUM_EPOCHS_OVERRIDE=""
 MAX_STEPS_OVERRIDE=""
+NUM_LATENT_OVERRIDE=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --sircl)
-      VARIANT="simcon_sircl"
+      VARIANT_OVERRIDE="simcon_sircl"
       shift
       ;;
     --single-gpu)
@@ -58,26 +53,66 @@ while [[ $# -gt 0 ]]; do
       MAX_STEPS_OVERRIDE="$2"
       shift 2
       ;;
+    --num-latent)
+      [[ $# -ge 2 ]] || { echo "Error: --num-latent requires a positive integer"; exit 2; }
+      NUM_LATENT_OVERRIDE="$2"
+      shift 2
+      ;;
+    --dry-run)
+      DRY_RUN=1
+      shift
+      ;;
     --variant)
       if [[ $# -lt 2 ]]; then
         echo "Error: --variant requires a value: simcon or simcon_sircl"
         exit 1
       fi
-      VARIANT="$2"
+      VARIANT_OVERRIDE="$2"
       shift 2
       ;;
     *)
       echo "Unknown option: $1"
-      echo "Usage: $0 [--sircl] [--single-gpu] [--per-device-batch N] [--grad-acc N] [--epochs N] [--max-steps N] [--variant simcon|simcon_sircl]"
+      echo "Usage: $0 [--sircl] [--single-gpu] [--per-device-batch N] [--grad-acc N] [--epochs N] [--max-steps N] [--num-latent N] [--dry-run] [--variant simcon|simcon_sircl]"
       exit 1
       ;;
   esac
 done
 
-if [[ "${CODI_PREPARE_ASSETS:-1}" == "0" ]]; then
-  echo "[assets] skipping prepare_assets.sh because CODI_PREPARE_ASSETS=0"
+if [[ -f "${CODI_DIR}/config.env" ]]; then
+  # shellcheck disable=SC1091
+  source "${CODI_DIR}/config.env"
+elif [[ "${DRY_RUN}" != "1" ]]; then
+  echo "Error: config.env not found. Configure CODI/config.env before execution."
+  exit 1
+fi
+
+VARIANT="${VARIANT_OVERRIDE:-${CODI_METHOD_VARIANT:-simcon}}"
+case "${VARIANT}" in
+  simcon|simcon_sircl) ;;
+  *) echo "Error: --variant must be simcon or simcon_sircl"; exit 2 ;;
+esac
+NUM_LATENT="${NUM_LATENT_OVERRIDE:-${CODI_NUM_LATENT:-6}}"
+if [[ ! "${NUM_LATENT}" =~ ^[1-9][0-9]*$ ]]; then
+  echo "Error: --num-latent must be a positive integer, got: ${NUM_LATENT}"
+  exit 2
+fi
+
+if [[ "${DRY_RUN}" == "1" ]]; then
+  export CODI_ENV_CREATE_DIRS=0
+fi
+# shellcheck disable=SC1091
+source "${SCRIPT_DIR}/env.sh"
+
+if [[ "${DRY_RUN}" == "1" ]]; then
+  echo "[dry-run] skipping environment activation and asset preparation"
 else
-  bash "${SCRIPT_DIR}/prepare_assets.sh" --models llama1b --force-datasets
+  # shellcheck disable=SC1091
+  source "${CODI_VENV_PATH}"
+  if [[ "${CODI_PREPARE_ASSETS:-1}" == "0" ]]; then
+    echo "[assets] skipping prepare_assets.sh because CODI_PREPARE_ASSETS=0"
+  else
+    bash "${SCRIPT_DIR}/prepare_assets.sh" --models llama1b --force-datasets
+  fi
 fi
 
 export CODI_SAVE_DIR="${CODI_MULTIMODEL_SAVE_DIR}"
@@ -96,17 +131,32 @@ EXPT_SUFFIX="${CODI_EXPT_SUFFIX:-}"
 if [[ -n "${EXPT_SUFFIX}" && "${EXPT_SUFFIX}" != _* ]]; then
   EXPT_SUFFIX="_${EXPT_SUFFIX}"
 fi
+if [[ "${NUM_LATENT}" != "6" ]]; then
+  EXPT_SUFFIX="_latent${NUM_LATENT}${EXPT_SUFFIX}"
+fi
 SEED="${CODI_SEED:-11}"
 MODEL_MAX_LENGTH=512
 PER_DEVICE_BATCH_DEFAULT=32
 GRAD_ACC_DEFAULT=4
 PER_DEVICE_BATCH="${PER_DEVICE_BATCH_OVERRIDE:-${CODI_PER_DEVICE_BATCH:-${PER_DEVICE_BATCH_DEFAULT}}}"
-GRAD_ACC="${GRAD_ACC_OVERRIDE:-${CODI_GRAD_ACC:-${GRAD_ACC_DEFAULT}}}"
 NUM_EPOCHS_DEFAULT=12
+SIRCL_RADIUS_DEFAULT=2
+SIRCL_LOSS_DEFAULT=0.1
+case "${NUM_LATENT}" in
+  16|32)
+    # Preserve the historical long-chain recipes; epoch overrides can be
+    # used to define a separate comparison with matched training schedules.
+    GRAD_ACC_DEFAULT=1
+    [[ "${VARIANT}" == "simcon" ]] && NUM_EPOCHS_DEFAULT=10
+    [[ "${NUM_LATENT}" == "16" ]] && SIRCL_RADIUS_DEFAULT=6
+    [[ "${NUM_LATENT}" == "32" ]] && SIRCL_RADIUS_DEFAULT=10
+    SIRCL_LOSS_DEFAULT=0.05
+    ;;
+esac
+GRAD_ACC="${GRAD_ACC_OVERRIDE:-${CODI_GRAD_ACC:-${GRAD_ACC_DEFAULT}}}"
 NUM_EPOCHS="${NUM_EPOCHS_OVERRIDE:-${CODI_NUM_EPOCHS:-${NUM_EPOCHS_DEFAULT}}}"
 LEARNING_RATE=0.0008
 PRJ_DIM=2048
-NUM_LATENT=6
 PRINT_REF_MODEL_STATS=False
 SAVE_STRATEGY="${CODI_SAVE_STRATEGY:-epoch}"
 SAVE_TOTAL_LIMIT="${CODI_SAVE_TOTAL_LIMIT:-${NUM_EPOCHS}}"
@@ -116,8 +166,8 @@ POST_TRAIN_DATASETS="${CODI_POST_TRAIN_DATASETS:-gsm8k math500 aime svamp gsm-ha
 DEFAULT_EVAL_BATCH_SIZE=16
 EVAL_BATCH_SIZE="${CODI_EVAL_BATCH_SIZE:-${DEFAULT_EVAL_BATCH_SIZE}}"
 SIRCL_SPACE_TYPE="${CODI_SIRCL_SPACE_TYPE:-euclidean}"
-SIRCL_RADIUS_THRESHOLD="${CODI_SIRCL_RADIUS_THRESHOLD:-2}"
-SIRCL_LOSS_FACTOR="${CODI_SIRCL_LOSS_FACTOR:-0.1}"
+SIRCL_RADIUS_THRESHOLD="${CODI_SIRCL_RADIUS_THRESHOLD:-${SIRCL_RADIUS_DEFAULT}}"
+SIRCL_LOSS_FACTOR="${CODI_SIRCL_LOSS_FACTOR:-${SIRCL_LOSS_DEFAULT}}"
 
 if [[ "${FORCE_SINGLE_GPU}" == "1" ]]; then
   NPROC_PER_NODE=1
@@ -141,7 +191,7 @@ fi
 GRAD_ACC_EFFECTIVE=$((GRAD_ACC * TARGET_NPROC_PER_NODE / NPROC_PER_NODE))
 GLOBAL_BATCH_EFFECTIVE=$((PER_DEVICE_BATCH * NPROC_PER_NODE * GRAD_ACC_EFFECTIVE))
 
-if [[ ! -f "${MODEL_PATH}/config.json" ]]; then
+if [[ "${DRY_RUN}" != "1" && ! -f "${MODEL_PATH}/config.json" ]]; then
   echo "Model path is not ready: ${MODEL_PATH}"
   echo "Run: bash CODI/train_on_gsm8k_dataset/prepare_assets.sh --models llama1b --force-datasets"
   exit 1
@@ -165,21 +215,27 @@ run_post_train_eval() {
   local -a checkpoints=()
   local ckpt_dir
 
-  if [[ ! -d "${checkpoint_root}" ]]; then
+  if [[ "${DRY_RUN}" == "1" ]]; then
+    checkpoints=("${checkpoint_root}/checkpoint-DRY_RUN")
+  elif [[ ! -d "${checkpoint_root}" ]]; then
     echo "Checkpoint root does not exist for ${variant_name}: ${checkpoint_root}"
     exit 1
   fi
 
-  while IFS= read -r ckpt_dir; do
-    checkpoints+=("${ckpt_dir}")
-  done < <(find "${checkpoint_root}" -mindepth 1 -maxdepth 1 -type d -name 'checkpoint-*' | sort -V)
+  if [[ "${DRY_RUN}" != "1" ]]; then
+    while IFS= read -r ckpt_dir; do
+      checkpoints+=("${ckpt_dir}")
+    done < <(find "${checkpoint_root}" -mindepth 1 -maxdepth 1 -type d -name 'checkpoint-*' | sort -V)
+  fi
 
   if [[ ${#checkpoints[@]} -eq 0 ]]; then
     echo "No checkpoint-* directories found for ${variant_name} under: ${checkpoint_root}"
     exit 1
   fi
 
-  mkdir -p "${sweep_result_dir}"
+  if [[ "${DRY_RUN}" != "1" ]]; then
+    mkdir -p "${sweep_result_dir}"
+  fi
 
   echo "=================================================================="
   echo "Variant               : ${variant_name}"
@@ -192,28 +248,37 @@ run_post_train_eval() {
   pushd "${CODI_DIR}" >/dev/null
   for ckpt_dir in "${checkpoints[@]}"; do
     echo "[eval][${variant_name}] $(basename "${ckpt_dir}")"
-    python "${CODI_DIR}/test_multi_dataset.py" \
-      --model_name_or_path "${MODEL_PATH}" \
-      --ckpt_dir "${ckpt_dir}" \
-      --datasets "${POST_TRAIN_DATASETS}" \
-      --num_runs 1 \
-      --result_dir "${sweep_result_dir}" \
-      --seed "${SEED}" \
-      --model_max_length "${MODEL_MAX_LENGTH}" \
-      --bf16 \
-      --lora_r 128 \
-      --lora_alpha 32 \
-      --lora_init \
-      --batch_size "${EVAL_BATCH_SIZE}" \
-      --greedy True \
-      --num_latent "${NUM_LATENT}" \
-      --use_prj True \
-      --prj_dim "${PRJ_DIM}" \
-      --prj_no_ln False \
-      --prj_dropout 0.0 \
-      --inf_latent_iterations 6 \
-      --remove_eos True \
+    local -a eval_cmd=(
+      python "${CODI_DIR}/test_multi_dataset.py"
+      --model_name_or_path "${MODEL_PATH}"
+      --ckpt_dir "${ckpt_dir}"
+      --datasets "${POST_TRAIN_DATASETS}"
+      --num_runs 1
+      --result_dir "${sweep_result_dir}"
+      --seed "${SEED}"
+      --model_max_length "${MODEL_MAX_LENGTH}"
+      --bf16
+      --lora_r 128
+      --lora_alpha 32
+      --lora_init
+      --batch_size "${EVAL_BATCH_SIZE}"
+      --greedy True
+      --num_latent "${NUM_LATENT}"
+      --use_prj True
+      --prj_dim "${PRJ_DIM}"
+      --prj_no_ln False
+      --prj_dropout 0.0
+      --inf_latent_iterations "${NUM_LATENT}"
+      --remove_eos True
       --use_lora True
+    )
+    if [[ "${DRY_RUN}" == "1" ]]; then
+      printf '[dry-run][eval] '
+      printf '%q ' "${eval_cmd[@]}"
+      printf '\n'
+    else
+      "${eval_cmd[@]}"
+    fi
   done
   popd >/dev/null
 }
@@ -307,6 +372,7 @@ run_variant() {
   echo "Grad accum (base)     : ${GRAD_ACC}"
   echo "Grad accum (effective): ${GRAD_ACC_EFFECTIVE}"
   echo "Num epochs            : ${NUM_EPOCHS}"
+  echo "Train / inference T   : ${NUM_LATENT} / ${NUM_LATENT}"
   echo "Global batch effective: ${GLOBAL_BATCH_EFFECTIVE}"
   echo "Master port           : ${master_port}"
   echo "Use decoder           : True"
@@ -325,7 +391,13 @@ run_variant() {
   echo "=================================================================="
 
   pushd "${CODI_DIR}" >/dev/null
-  "${train_cmd[@]}"
+  if [[ "${DRY_RUN}" == "1" ]]; then
+    printf '[dry-run][train] '
+    printf '%q ' "${train_cmd[@]}"
+    printf '\n'
+  else
+    "${train_cmd[@]}"
+  fi
   popd >/dev/null
 
   if is_post_train_eval_enabled; then

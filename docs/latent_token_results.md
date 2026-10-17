@@ -1,8 +1,11 @@
 # 6 / 16 / 32 latent-token 结果位置索引
 
-核对日期：2026-10-17。只核对当前可读文件，没有重新训练、评测或查询远端集群。
+初次本地盘点日期：2026-10-17。当时只核对当前可读文件，没有重新训练、评测或查询远端集群。
 仓库的 `/hpc2hdd/home/yhao481/jhupload/proj/baseline` 路径与当前工作目录是同一目录。
 下文路径均相对仓库根；`simcon` 是脚本和结果里的 SIM-CoT 名称。
+
+后续已补查 HPC3：远端确实有 seed 1 的 6-token 结果；本地缺失不代表实验未完成。
+远端记录及长链续做准备见 [multitoken_continuation_2026-10-17.md](multitoken_continuation_2026-10-17.md)。
 
 完整逐项清单见 [latent_token_result_inventory.csv](latent_token_result_inventory.csv)：
 58 行，包含 seed、训练/推理 token 数、数据集、准确率、来源文件、结果目录及 checkpoint 目录是否存在。
@@ -55,6 +58,7 @@ SIM-CoT 多 seed 启动器位于
 当前保留的 [HPC2 状态记录](../CODI_rebuttal_runs/rebuttal_20260325/multimodel_gsm8k_math500_aime_v1/monitor/llama1b_multiseed/STATUS.md)
 记载正式数组任务 `10064974` 已取消。
 **本次没有在当前工作区找到 seed 1 的可读评测结果；不能把启动脚本视为已完成结果，也不能据此计算三 seed 均值。**
+后续远端核对已确认 HPC3 存在 seed 1 结果，详见上方续做报告；计算跨 seed 统计前仍须对齐各 run 的训练配方。
 
 ## 16 / 32 token：数学结果
 
