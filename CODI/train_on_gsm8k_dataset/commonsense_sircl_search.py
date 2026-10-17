@@ -662,6 +662,127 @@ def audit_external_runs():
     write(monitor / "alerts.json", alerts)
 
 
+def aggregate_completed_results(plan):
+    """Preserve completed historical, continuation, and search metrics together."""
+    base = ROOT / "CODI_rebuttal_runs/rebuttal_20260325"
+    rows = []
+    for method, tag, result_dir, enabled in [
+        (
+            "SIM-CoT",
+            "commonsense_llama1b_simcot_latent_budget_v1",
+            "results_posthoc_debug",
+            False,
+        ),
+        (
+            "SIM-CoT+SIRCL",
+            "commonsense_llama1b_simcot_sircl_latent_budget_v1",
+            "results",
+            True,
+        ),
+    ]:
+        for tokens in [16, 32]:
+            path = base / tag / result_dir / f"latent{tokens}/summary/all_results.csv"
+            with path.open(newline="") as handle:
+                metric = list(csv.DictReader(handle))[0]
+            rows.append(
+                {
+                    "run_id": f"{tag}/latent{tokens}",
+                    "method": method,
+                    "tokens": tokens,
+                    "lambda": 0.05 if enabled else "",
+                    "radius": (6 if tokens == 16 else 10) if enabled else "",
+                    "seed": 11,
+                    "epochs": 10,
+                    "accuracy": float(metric["accuracy"]),
+                    "correct": int(metric["correct"]),
+                    "total": int(metric["total_samples"]),
+                    "source_csv": str(path),
+                }
+            )
+    external = json.loads(
+        (STAGE / "monitor/completed_external_results.json").read_text()
+    )
+    for metric in external:
+        if metric["dataset"] != "commonsense":
+            continue
+        config_path = (
+            base
+            / metric["stage"]
+            / "runs"
+            / metric["experiment"]
+            / "resolved_config.json"
+        )
+        config = json.loads(config_path.read_text())
+        training = config["training"]
+        enabled = training["use_trajectory_consistency"]
+        rows.append(
+            {
+                "run_id": f"{metric['stage']}/{metric['experiment']}",
+                "method": config["method"],
+                "tokens": training["num_latent"],
+                "lambda": training["trajectory_loss_factor"] if enabled else "",
+                "radius": training["trajectory_radius_threshold"] if enabled else "",
+                "seed": config["seed"],
+                "epochs": training["epochs"],
+                "accuracy": float(metric["accuracy"]),
+                "correct": int(metric["correct"]),
+                "total": int(metric["total_samples"]),
+                "source_csv": str(
+                    base
+                    / metric["stage"]
+                    / "evaluation"
+                    / metric["experiment"]
+                    / "final_epoch/summary/all_results.csv"
+                ),
+            }
+        )
+    for trial in plan["trials"]:
+        value = state(trial)
+        if value["status"] != "completed":
+            continue
+        rows.append(
+            {
+                "run_id": trial["id"],
+                "method": (
+                    "SIM-CoT+SIRCL" if trial["method"] == "simcot" else "CODI+SIRCL"
+                ),
+                "tokens": trial["tokens"],
+                "lambda": trial["lambda"],
+                "radius": trial["radius"],
+                "seed": trial["seed"],
+                "epochs": trial["epochs"],
+                "accuracy": value["accuracy"],
+                "correct": value["correct"],
+                "total": value["total"],
+                "source_csv": value["result_csv"],
+            }
+        )
+    path = STAGE / "monitor/all_completed_results.csv"
+    temporary = path.with_suffix(".tmp")
+    with temporary.open("w", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=list(rows[0]), lineterminator="\n")
+        writer.writeheader()
+        writer.writerows(rows)
+    temporary.replace(path)
+    lines = [
+        "# Completed CommonsenseQA results",
+        "",
+        f"Updated: {now()}",
+        "",
+        "Historical SIM-CoT: 10 epochs; CODI continuation: 12 epochs; new search: 15 epochs.",
+        "",
+        "| Method | T | Lambda | R | Seed | Epoch | Accuracy | Correct | Run |",
+        "| --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+    ]
+    for row in sorted(
+        rows, key=lambda r: (r["method"], r["tokens"], r["epochs"], -r["accuracy"])
+    ):
+        lines.append(
+            f"| {row['method']} | {row['tokens']} | {row['lambda']} | {row['radius']} | {row['seed']} | {row['epochs']} | {row['accuracy']:.2%} | {row['correct']}/{row['total']} | {row['run_id']} |"
+        )
+    (STAGE / "monitor/COMPLETED_RESULTS.md").write_text("\n".join(lines) + "\n")
+
+
 def watch():
     write(
         STAGE / "monitor/search_monitor_handle.json",
@@ -674,6 +795,7 @@ def watch():
             refill_seeds(plan)
             counts = report(plan)
             audit_external_runs()
+            aggregate_completed_results(plan)
         print(now(), counts, flush=True)
         subprocess.run(["sleep", "1800"], check=True)
 
