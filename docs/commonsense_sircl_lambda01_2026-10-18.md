@@ -34,3 +34,9 @@ SIM-CoT 基线结果位于 `commonsense_llama1b_simcot_latent_budget_v1/results_
 - `monitor/STATUS.md`：两组新训练的实时进度；`monitor/monitor.log` 为持久日志。
 - `runs/<ID>/resolved_config.json`：实际训练参数；`code/`：执行快照与 lambda 变更 provenance。
 - `evaluation/<ID>/final_epoch/summary/all_results.csv`：最终评测。
+
+## 已启动的进程
+
+2026-10-18 01:56（Asia/Shanghai）已启动两组 lambda=0.1 训练：A07 位于 a800_4_4、主 PID 7783；A08 位于 a800_4_1、主 PID 7780；独立监控位于 a800_4_4、PID 7820。实际配置已核对为 lambda=0.1、SIRCL=True、R=6/10、12 epoch、seed 11、两卡且 global batch 128。两组均已推进实际优化器步骤；基线 A05/A06 没有新运行目录。
+
+SIM-CoT 系列已有长 token 结果的完整索引见 [CommonsenseQA SIM-CoT 长 token 专表](commonsenseqa_simcot_long_token_results.md)。

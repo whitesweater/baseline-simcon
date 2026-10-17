@@ -101,6 +101,8 @@ SIM-CoT 多 seed 启动器位于
 
 ## CommonsenseQA 的 16 / 32 token 实验
 
+SIM-CoT 与 SIM-CoT+SIRCL 的完整四组对照、正确题数和逐项源文件见 [CommonsenseQA 长 token 专表](commonsenseqa_simcot_long_token_results.md)，机器可读数据见 [CSV](commonsenseqa_simcot_long_token_results.csv)。
+
 这些模型单独在 CommonsenseQA 上训练，不能与 GSM8K 模型直接跨数据集测试混为一组。
 公共前缀：`CODI_rebuttal_runs/rebuttal_20260325/`。
 
