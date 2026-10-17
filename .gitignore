@@ -245,7 +245,6 @@ nohup*
 CODI/final_use_model_codi_sim_sircl/
 *.png
 Coconut/wandb/latest-run
-Coconut/wandb/latest-run
 
 # Rebuttal / revision workspace isolation
 CODI/SemCoT/
@@ -261,9 +260,17 @@ CODI/logs/
 mihomo-linux-amd64-v3-v1.19.22.gz
 .omx/
 .omc/
-CODI/train_on_gsm8k_dataset/slurm*
 .claude/
 CODI/qwentrain/daemon/
 myy/
 **run_0/**
 **/run_0/**
+latent_sweep_gsm8k/
+
+# Machine-local agent configuration, downloaded eval caches, and scratch files
+/.codex/config.toml
+/data/hf_eval_cache/
+/tmp/
+
+# Generated tables and figures from CODI/plots/plot_latent_sweep.py
+/CODI/plots/results1111/
