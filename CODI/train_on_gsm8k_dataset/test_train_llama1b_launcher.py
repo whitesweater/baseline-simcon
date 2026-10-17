@@ -22,6 +22,7 @@ def launcher(tmp_path):
     }
     env["CODI_RUN_ROOT"] = str(tmp_path / "runs")
     env["CODI_VENV_PATH"] = str(tmp_path / "missing-activation-script")
+    env["CODI_MM_LLAMA1B_PATH"] = str(tmp_path / "canonical" / "Llama-3.2-1B-Instruct")
 
     def run(*args):
         return subprocess.run(
@@ -61,6 +62,10 @@ def test_length_plan_preserves_recipe_and_has_no_runtime_side_effects(
     train = command(result.stdout, "train")
     evaluate = command(result.stdout, "eval")
     assert option(train, "--num_latent") == str(tokens)
+    assert option(train, "--model_name_or_path") == option(
+        evaluate, "--model_name_or_path"
+    )
+    assert "/canonical/" in option(train, "--model_name_or_path")
     assert option(evaluate, "--num_latent") == str(tokens)
     assert option(evaluate, "--inf_latent_iterations") == str(tokens)
     assert option(train, "--use_trajectory_consistency") == str(sircl)

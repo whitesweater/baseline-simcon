@@ -1,7 +1,8 @@
 # 多 latent-token 长度实验续做准备
 
-核对日期：2026-10-17。HPC3 通过 SSH 实时读取，项目根为
-`/data/user/yhao481/proj/baseline`。本次没有提交 GPU 作业，也没有修改远端源码或实验数据。
+盘点日期：2026-10-17。HPC3 通过 SSH 实时读取，项目根为
+`/data/user/yhao481/proj/baseline`。本页保留提交前的盘点记录。
+用户随后确定 baseline / SIRCL 均训练 12 epoch，执行状态见 [12-epoch 运行记录](latent_lengths_12epoch_run_2026-10-17.md)。
 
 ## 已确认的实验分布
 
@@ -56,22 +57,22 @@ HPC2 当前保留的四个数学 checkpoint 已直接读取训练参数和 `trai
 - `--dry-run` 输出真实训练命令和评测命令示例，不激活环境、不下载资产、不创建输出目录。
   `checkpoint-DRY_RUN` 仅为评测命令中的占位符；正式执行仍遍历真实保存的 checkpoint。
 
-例如，下面只检查一对 **统一 10 epoch** 的 T=16 命令；它是新的对照配方，不是旧 12-epoch SIRCL run 的断点续训：
+例如，下面只检查一对 **统一 12 epoch** 的 T=16 命令；它是新的对照配方，不是旧 run 的断点续训：
 
 ```bash
 CODI_SEED=11 CODI_POST_TRAIN_DATASETS="gsm8k svamp gsm-hard asdiv" \
   bash CODI/train_on_gsm8k_dataset/train_llama1b.sh \
-  --num-latent 16 --variant simcon --epochs 10 --grad-acc 1 --dry-run
+  --num-latent 16 --variant simcon --epochs 12 --grad-acc 1 --dry-run
 
 CODI_SEED=11 CODI_POST_TRAIN_DATASETS="gsm8k svamp gsm-hard asdiv" \
   bash CODI/train_on_gsm8k_dataset/train_llama1b.sh \
-  --num-latent 16 --sircl --epochs 10 --grad-acc 1 --dry-run
+  --num-latent 16 --sircl --epochs 12 --grad-acc 1 --dry-run
 ```
 
 T=32 使用 `--num-latent 32`，默认 SIRCL R 会变为 10。
 正式新一轮需要使用新的 `CODI_MULTIMODEL_TAG`，并通过已有 `prepare_assets.sh` 把模型和离线数据准备到新实验树。
 
-## 正式启动前仍需完成
+## 盘点时的后续检查项
 
 1. 明确本轮覆盖范围：优先 T=16/32、SIM-CoT 与 SIM-CoT+SIRCL，还是再加入多 seed；本次未自行扩展 seed。
 2. 明确是沿用旧 10/12-epoch 配方，还是统一 epoch、global batch、cosine/warmup 日程做长度对照。
