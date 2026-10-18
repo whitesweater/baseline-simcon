@@ -28,5 +28,5 @@ while true; do
   if [[ "${queue_rc}" == 0 && "${snapshot}" != *"${JOB}"* ]] && [[ -n "${accounting}" ]]; then
     exit 0
   fi
-  sleep 60
+  sleep 1800
 done

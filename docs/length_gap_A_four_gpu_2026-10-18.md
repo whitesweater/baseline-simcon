@@ -30,8 +30,8 @@
 
 - `monitor/slurm_submission.json`：准确 sbatch 命令、数组 ID、提交时间与源码提交。
 - `monitor/queue_before_submission.txt`：提交前队列快照。
-- `monitor/SLURM_STATUS.md`：每分钟更新队列与 accounting 状态。
-- `monitor/slurm_monitor.log`：持久监控日志；监控进程运行于 HPC2 mgmt-3，PID 2457971。
+- `monitor/SLURM_STATUS.md`：按用户要求每 30 分钟更新队列与 accounting 状态。
+- `monitor/slurm_monitor.log`：持久监控日志；监控进程运行于 HPC2 mgmt-3，初始 PID 为 2457971，当前 PID 见 `monitor/slurm_monitor_handle.json`。
 - `logs/slurm/codi-A-4gpu_13158897_<task>.out/.err`：数组各任务日志。
 - `runs/<ID>/resolved_config.json` 与 `runs/<ID>/logs/launcher.log`：实际配置和训练/评测进度。
 - `evaluation/<ID>/final_epoch/`：固定最终 checkpoint 的评测产物。

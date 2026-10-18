@@ -222,7 +222,7 @@ def watch():
             handle.write("\n".join(lines) + "\n\n")
         if terminal == 8:
             return 0
-        time.sleep(60)
+        time.sleep(1800)
 
 
 def main():

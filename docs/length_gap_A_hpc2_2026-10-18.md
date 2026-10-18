@@ -29,7 +29,7 @@
 | a800_4_4 | A05=1662；A07=1663 |
 | a800_4_1 | A06=1663；A08=1664 |
 
-PID 属于各自容器命名空间。汇总监控进程运行于 a800_8，PID=2119，每分钟写入状态。启动后已逐一确认八组均完成实际优化器步骤，16 卡处于计算状态，未见启动异常。训练结束后入口自动校验最终 checkpoint 并评测。
+PID 属于各自容器命名空间。汇总监控进程运行于 a800_8，初始 PID=2119；现按用户要求每 30 分钟写入状态，当前 PID 见 `monitor/container_monitor_handle.json`。启动后已逐一确认八组均完成实际优化器步骤，16 卡处于计算状态，未见启动异常。训练结束后入口自动校验最终 checkpoint 并评测。
 
 实际复用缓存过滤后样本数：GSM8K-Aug=383820；CommonsenseQA-CoT=7366。每 epoch 优化器步数分别为 2999 和 58，完整 12 epoch 分别为 35988 和 696 步。
 
@@ -56,7 +56,7 @@ python CODI/train_on_gsm8k_dataset/container_codi_length_gaps.py launch --contai
 - `runs/A01/resolved_config.json` 等：实际训练配置、命令、环境与 checkpoint 审计。
 - `outputs/`：最多保留最近两个 epoch checkpoint；`evaluation/A01/final_epoch/` 等：最终评测。
 - `cache/cache_reuse_manifest.json`：本次复用的既有 tokenized 数据、样本数与链接；数学缓存仅规范化相同模型的路径别名，不改变数据或过滤参数。
-- `monitor/STATUS.md`：每分钟更新的八任务状态与进度；`container_monitor.log` 为持久监控日志。
+- `monitor/STATUS.md`：每 30 分钟更新的八任务状态与进度；`container_monitor.log` 为持久监控日志。训练入口的状态心跳及完成后评测不受巡检间隔影响。
 
 本地验证：A 组全部配置与旧六 token 配置的参数检查、互斥 GPU 与端口映射检查、Slurm spool 根目录和重复提交审批锁回归检查；使用模拟训练/评测后端完成两个训练域的完整启动及产物审计，缓存写入成功/中断回归验证。正式运行的容器与进度以实验树中的实时记录为准。
 
