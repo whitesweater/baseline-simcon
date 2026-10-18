@@ -848,7 +848,9 @@ class ResultsManager:
             "run_id": run_id,
             "accuracy": accuracy,
             "total_samples": len(predictions),
-            "correct": int(accuracy * len(predictions)),
+            "correct": sum(
+                answers_match(pred, gold) for pred, gold in zip(predictions, answers)
+            ),
             "elapsed_time_sec": elapsed_time if elapsed_time else 0,
             "ms_per_sample": round(ms_per_sample, 1),
             "avg_output_tokens": token_stats.get("avg_output_tokens", 0) if token_stats else 0,

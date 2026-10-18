@@ -125,6 +125,16 @@ def verify(directory, experiment, expected=None):
         for key in ["predictions", "ground_truth"]:
             assert len(predictions[key]) == size and predictions[key] == raw[key]
         assert len(raw["raw_outputs"]) == size
+        if row["dataset"] == "commonsense":
+            actual_correct = sum(
+                str(pred).strip().upper() == str(gold).strip().upper()
+                for pred, gold in zip(
+                    predictions["predictions"], predictions["ground_truth"]
+                )
+            )
+            assert (
+                metrics["correct"] == actual_correct
+            ), "Correct count differs from predictions"
     return {
         "checkpoint": str(checkpoint),
         "epoch": state["epoch"],
