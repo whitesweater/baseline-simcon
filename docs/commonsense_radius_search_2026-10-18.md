@@ -54,3 +54,22 @@ SIM-CoT 首次两卡尝试出现 decoder 未用参数的 DDP 错误，失败记�
 - `trials/<trial>/`：实际协议、启动快照、训练配置、权重、最终评测。
 - `monitor/STATUS.md`、`search_results.csv`、`best_models.json`：进度、完整结果与最佳参数。
 - `monitor/external_status.json`、`completed_external_results.json`、`slurm_queue.txt`、`alerts.json`：原任务及产物巡检。
+
+## 2026-10-18 08:43：补充最大半径与宽边界试验
+
+前面的平均半径是所有 latent 距离的平均。另按每条轨迹先取最大距离、再跨样本汇总，结果如下（同一批 512 条训练输入）：
+
+| 方法 | T | 基线最大半径均值 | 旧 SIRCL 最大半径均值 | 新边界 R |
+| --- | ---: | ---: | ---: | ---: |
+| SIM-CoT | 16 | 85.893 | 4.480 | 86 |
+| SIM-CoT | 32 | 71.845 | 7.681 | 71.5 |
+| CODI | 16 | 82.908 | 3.854 | 83 |
+| CODI | 32 | 64.557 | 8.352 | 64 |
+
+基线的最远点在 512/512 条轨迹中均为第一个递归 latent。新 R 来自各自每轨迹最大距离的中位数（取整到 0.5）；在已训练基线的校准输入中，约 45–53% 的轨迹仍有状态超出该 R。这是原先 pooled-state P90 范围外的不同约束区间，先测试结果，不预设它一定更好。
+
+因此保留原 48 组完整矩阵，额外添加四个单点 pilot：固定 lambda=0.1、15 epoch，只改变上述 R。粗筛总数为 52，最多再加 16 组细搜，即参数搜索上限从 64 扩至 68；GPU 配额不变。四个 pilot 已放入尚未启动队列前端，不改变已运行任务。
+
+宽边界 pilot 的 lambda 暂时锁定；若它成为细搜中心，先只探索其附近 R，避免约束可能不活跃时盲目重复改变 lambda。训练中是否观察到轨迹约束生效将单独检查，不把近似无约束的结果当作已经证明 SIRCL 增益。
+
+完整统计在实验树 `calibration/trajectory_max_radius_summary.csv/.json`，追加设计在 `search_plan.json` 的 `wide_radius_extension` 中，原计划快照保存在 `monitor/queue_history/`。
