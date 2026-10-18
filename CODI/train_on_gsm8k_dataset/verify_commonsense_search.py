@@ -1,6 +1,7 @@
 """Verify newly completed runs and refresh the unified patrol result table."""
 
 import argparse
+import ast
 import csv
 import json
 import math
@@ -16,6 +17,46 @@ SIZES = {
     "gsm-hard": 1319,
     "asdiv": 2305,
 }
+
+
+def review_boundary_activity(plan):
+    reviewed = []
+    for trial in plan["trials"]:
+        if trial.get(
+            "design"
+        ) != "trajectory_max_median_boundary_pilot" or not trial.get("lambda_locked"):
+            continue
+        logfile = search.STAGE / "logs" / f"{trial['id']}.log"
+        if not logfile.exists():
+            continue
+        observed = []
+        for line in (
+            logfile.read_text(errors="replace").replace("\r", "\n").splitlines()
+        ):
+            if "'trajectory_loss':" not in line:
+                continue
+            try:
+                value = float(
+                    ast.literal_eval(line[line.index("{") :])["trajectory_loss"]
+                )
+                if math.isfinite(value):
+                    observed.append(value)
+            except (ValueError, SyntaxError, TypeError, KeyError):
+                continue
+        if any(value > 0 for value in observed):
+            trial["lambda_locked"] = False
+            trial["constraint_activity_review"] = {
+                "reviewed_at": search.now(),
+                "positive_logged_loss": True,
+                "logged_terms": len(observed),
+                "maximum_weighted_loss": max(observed),
+                "source_log": str(logfile),
+                "training_parameters_changed": False,
+            }
+            reviewed.append(trial["id"])
+    if reviewed:
+        search.write(search.PLAN, plan)
+    return reviewed
 
 
 def verify(directory, experiment, expected=None):
@@ -153,6 +194,7 @@ def main():
     )
     with search.locked():
         plan = json.loads(search.PLAN.read_text())
+        activity_reviewed = review_boundary_activity(plan)
         counts = search.report(plan)
         search.audit_external_runs()
         search.aggregate_completed_results(plan)
@@ -162,6 +204,7 @@ def main():
         "new_verified": new,
         "total_verified_runs": len(manifest),
         "verification_failures": failures,
+        "boundary_activity_reviewed": activity_reviewed,
     }
     search.write(monitor / f"patrol_{args.label}_artifacts.json", report)
     if failures:
