@@ -409,6 +409,8 @@ def maybe_add_fine(plan):
             (best["lambda"], max(0.5, round(best["radius"] * 0.8 * 2) / 2)),
             (best["lambda"], max(0.5, round(best["radius"] * 1.2 * 2) / 2)),
         ]
+        if best.get("lambda_locked"):
+            pairs = pairs[2:]
         for weight, radius in pairs:
             if any(
                 t["method"] == arm["method"]
