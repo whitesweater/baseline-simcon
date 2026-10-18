@@ -17,6 +17,7 @@ import sys
 import time
 
 import commonsense_codi_sircl_lambda01 as reference
+from seed_statistics import summarize_seed_results
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -784,6 +785,54 @@ def aggregate_completed_results(plan):
             f"| {row['dataset']} | {row['method']} | {row['tokens']} | {row['lambda']} | {row['radius']} | {row['seed']} | {row['epochs']} | {row['accuracy']:.2%} | {row['correct']}/{row['total']} | {row['run_id']} |"
         )
     (STAGE / "monitor/COMPLETED_RESULTS.md").write_text("\n".join(lines) + "\n")
+    write_seed_statistics(plan)
+
+
+def write_seed_statistics(plan):
+    rows = summarize_seed_results(
+        plan["trials"], {trial["id"]: state(trial) for trial in plan["trials"]}
+    )
+    monitor = STAGE / "monitor"
+    write(monitor / "seed_statistics.json", {"updated_at": now(), "rows": rows})
+    if rows:
+        with (monitor / "seed_statistics.csv").open("w", newline="") as handle:
+            writer = csv.DictWriter(handle, fieldnames=list(rows[0]))
+            writer.writeheader()
+            for row in rows:
+                writer.writerow(
+                    {
+                        **row,
+                        "replication_seeds": ";".join(
+                            map(str, row["replication_seeds"])
+                        ),
+                        "excluded_tuning_seeds": ";".join(
+                            map(str, row["excluded_tuning_seeds"])
+                        ),
+                    }
+                )
+    lines = [
+        "# Independent-seed results",
+        "",
+        f"Updated: {now()}",
+        "",
+        "Hyperparameters are selected from tuning runs only. Replication means exclude all tuning seeds.",
+        "Repeated runs of the same seed are averaged before computing the mean and sample standard deviation.",
+        "All rows keep their dataset, method, latent length, epochs, lambda and radius separate.",
+        "",
+        "| Dataset | Method | T | Epoch | Lambda | R | Tuning seed accuracy | Independent seeds | Replication mean +/- sample std |",
+        "| --- | --- | ---: | ---: | ---: | ---: | ---: | --- | --- |",
+    ]
+    for row in rows:
+        value = row["replication_mean_accuracy"]
+        result = "--" if value is None else f"{value:.2%}"
+        if row["replication_std_accuracy"] is not None:
+            result += f" +/- {100 * row['replication_std_accuracy']:.2f} pp"
+        seeds = ",".join(map(str, row["replication_seeds"])) or "--"
+        lines.append(
+            f"| {row['dataset']} | {row['method']}+SIRCL | {row['tokens']} | {row['epochs']} | "
+            f"{number(row['lambda'])} | {number(row['radius'])} | {row['selection_accuracy']:.2%} | {seeds} | {result} |"
+        )
+    (monitor / "SEED_STATISTICS.md").write_text("\n".join(lines) + "\n")
 
 
 def watch():
