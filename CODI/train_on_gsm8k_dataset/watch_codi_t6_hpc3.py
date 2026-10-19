@@ -11,9 +11,30 @@ import subprocess
 from train_codi_t6_hpc3 import STAGE, now, write
 
 
+def scheduler_rows(text):
+    """Expand compressed Slurm array records into their individual task IDs."""
+    rows = {}
+    for line in text.splitlines():
+        if not line.strip():
+            continue
+        identifier, *fields = line.strip().split("|")
+        match = re.fullmatch(r"(\d+)_\[([\d,%-]+)\]", identifier)
+        if not match:
+            rows[identifier] = fields
+            continue
+        for part in match[2].split("%", 1)[0].split(","):
+            bounds = list(map(int, part.split("-")))
+            for index in range(bounds[0], bounds[-1] + 1):
+                rows[f"{match[1]}_{index}"] = fields
+    return rows
+
+
 def snapshot():
     jobs = json.loads((STAGE / "submission.json").read_text())["jobs"]
     identifiers = ",".join(job["job_id"] for job in jobs)
+    accounting_ids = ",".join(
+        dict.fromkeys(job["job_id"].split("_", 1)[0] for job in jobs)
+    )
     queue = subprocess.run(
         ["squeue", "--array", "-h", "-j", identifiers, "-o", "%i|%T|%M|%R"],
         capture_output=True,
@@ -27,23 +48,15 @@ def snapshot():
             "-n",
             "-P",
             "-j",
-            identifiers,
+            accounting_ids,
             "--format=JobID,State,Elapsed,ExitCode",
         ],
         capture_output=True,
         text=True,
         check=True,
     )
-    live = {
-        line.split("|")[0]: line.split("|")[1:]
-        for line in queue.stdout.splitlines()
-        if line.strip()
-    }
-    history = {
-        line.split("|")[0]: line.split("|")[1:]
-        for line in accounting.stdout.splitlines()
-        if line.strip()
-    }
+    live = scheduler_rows(queue.stdout)
+    history = scheduler_rows(accounting.stdout)
     rows = []
     for job in jobs:
         path = STAGE / "runs" / job["task_id"]

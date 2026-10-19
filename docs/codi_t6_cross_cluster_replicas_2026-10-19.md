@@ -2,9 +2,11 @@
 
 用户于 2026-10-19 授权同时使用 HPC2 队列与三个已有容器，允许重复训练。保留现有 HPC3 健康作业及 HPC2 原长任务；不扩多 seed、不增加参数搜索。
 
+**15:28 用户更新：确认容器持续训练后，HPC2 队列副本无需继续。数组 13208204 的六个子任务已全部取消，均未进入训练；队列监控已停止并留存取消记录。容器、HPC3 和原长任务继续运行。**
+
 ## 配对实验和队列作业
 
-| 条件 | 模型 | 数据集 | 方法 | Epoch | HPC3 当前作业 | HPC2 队列子任务 |
+| 条件 | 模型 | 数据集 | 方法 | Epoch | HPC3 当前作业 | HPC2 队列子任务（已取消） |
 | --- | --- | --- | --- | ---: | --- | --- |
 | C01 | Qwen3-0.6B-Base | CommonsenseQA | CODI | 15 | 737455 | 13208204_0 |
 | C02 | Qwen3-0.6B-Base | CommonsenseQA | CODI+SIRCL | 15 | 736974 | 13208204_1 |
@@ -39,7 +41,19 @@ HPC2 队列分区、QoS 均为 `i64m1tga800u`，account `root`，每项 4×A800�
 - HPC2 队列：`codi_qwen06b_llama3b_t6_hpc2_queue_20261019_v1`。
 - HPC2 容器：`codi_qwen06b_llama3b_t6_hpc2_containers_20261019_v1`。
 
-各目录下的 `plan.json`、`monitor/STATUS.md`、`monitor/progress.json`、`monitor/handle.json` 保存协议和实时状态。队列目录另有 `submission.json`；容器目录另有 `workers/`、`claims/`、`container_logs/`。三个运行目录均有每 1800 秒更新的真实后台监控。
+各目录下的 `plan.json`、`monitor/STATUS.md`、`monitor/progress.json`、`monitor/handle.json` 保存协议和状态。队列目录另有 `submission.json` 与 `monitor/cancellation.json`；容器目录另有 `workers/`、`claims/`、`container_logs/`。HPC3 和容器保留每 1800 秒更新的真实后台监控，HPC2 队列目录保留取消后的最终快照。
+
+## 15:30 的完成时间估算
+
+以下按六个实验条件各获得一份完整训练/评测结果估算，取已经运行的最快副本，不要求所有重复副本都结束。
+
+| 任务 | 预计还需时间（含保存、评测余量） | 预计完成时段（北京时间） |
+| --- | --- | --- |
+| CommonsenseQA 四组全部齐全 | 约 1–1.5 小时 | 10 月 19 日 16:30–17:00 |
+| LLaMA-3B 数学 CODI | 约 26–30 小时 | 10 月 20 日 17:30–21:30 |
+| LLaMA-3B 数学 CODI+SIRCL | 约 50–56 小时 | 10 月 21 日 17:30–23:30 |
+
+依据为实测日志：HPC3 数学 CODI 在 229/23992 步时累计训练 15:14，数学 CODI+SIRCL 在 727/23992 步时累计训练 1:33:45，平均分别约 4.0 秒/步和 7.7 秒/步。ETA 不含异常结果后续诊断、修复或额外重训。逐条计算依据在 HPC3 运行目录的本地镜像 `monitor/eta_20261019_1530.json`。
 
 ## 已核验结果与修复
 
