@@ -31,8 +31,8 @@ HPC3 独立作业 **737734**，4×H100 80GB，2026-10-19 16:36–16:47 北京时
 
 | 任务 | 作业 | GPU | Epoch | 配置 |
 | --- | --- | ---: | ---: | --- |
-| M01 LLaMA-3B 数学 CODI | 737955 | 4 | 8 | 请求 batch32 / accumulation1 / GC=False |
-| M02 LLaMA-3B 数学 CODI+SIRCL | 737956 | 4 | 8 | 请求 batch32 / accumulation1 / GC=False |
+| M01 LLaMA-3B 数学 CODI | 737955 | 4 | 8 | batch16 / accumulation2 / GC=False；32实际OOM后回退 |
+| M02 LLaMA-3B 数学 CODI+SIRCL | 737956 | 4 | 8 | batch16 / accumulation2 / GC=False；32实际OOM后回退 |
 | C01 Qwen CommonsenseQA CODI | 737925 | 4 | 15 | batch32 / accumulation1 / GC=False |
 | C02 Qwen CommonsenseQA CODI+SIRCL | 737926 | 4 | 15 | batch32 / accumulation1 / GC=False |
 | C03 LLaMA CommonsenseQA CODI | 737915 | 4 | 15 | batch16 / accumulation2 / GC=False |
@@ -60,3 +60,23 @@ HPC3 与容器均有独立后台监控进程，每300秒更新状态，运行句
 - HPC3 Qwen CommonsenseQA 的 CODI / SIRCL 分别295 / 304步，持续约1.22 / 1.18秒/步，显存峰值77309 / 77267 MiB，无OOM，继续使用batch32。
 - HPC3 数学32配置737955/737956仍为PENDING（QOSMaxGRESPerUser），等已运行的四卡CommonsenseQA任务释放配额；排队时长不计作实测训练时间。
 - 上述均为进行中的性能证据，完整训练及评测尚未结束，不作为最终准确率结果。具体采样在容器stage的 `monitor/performance_snapshot_20261019_1738.json` 和各任务 `resource_usage.json` 中。
+
+## 17:39 后的真实 OOM 与 allocator 试验
+
+HPC2 数学 CODI 与 SIRCL 的普通 allocator / batch32 运行均在第81步发生真实 CUDA OOM，申请2.92 GiB失败。CODI 日志记录约4.56 GiB reserved but unallocated；SIRCL约2.06 GiB。此前的“无OOM”仅描述17:38时的进行中快照。两次失败完整保留在 `codi_t6_batch32_hpc2_containers_20261019_v1/profile_trials/M01_oom_*` 与 `M02_oom_*`；自动回退16已经实际触发并被核实。
+
+为继续尝试32，新增独立的 `codi_t6_batch32_allocator_hpc2_containers_20261019_v1`，保持4卡、batch32、accumulation1，显式配置 `PYTORCH_ALLOC_CONF=expandable_segments:True`。两组在原对应容器重新验证，四个rank的实际环境值已核对；若仍出现真实OOM，执行已配置的16回退。该allocator是否足够解决长样本OOM，要以超过原第81步的持续训练为证据，不能提前宣称修复成功。
+
+HPC3尚在排队的数学32配对任务也设置相同allocator。Qwen已运行的32配置继续原样训练，未因为这些数学任务的OOM被降batch。
+
+17:49进一步核对安装版本的 `CUDAAllocatorConfig.h`，发现CUDA分配器实际读取 `PYTORCH_CUDA_ALLOC_CONF`，只检查 `PYTORCH_ALLOC_CONF` 在进程环境中存在不足以证明设置生效。第一次allocator目录的两项运行因此仍按默认CUDA分配器执行，并再次在81步OOM，记录保留。
+
+修正后的实际试验使用 `codi_t6_batch32_allocator_hpc2_containers_20261019_v2`。launcher为子进程设置 **PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True**，启动前通过同一Python环境调用 `torch.cuda.memory._snapshot()['allocator_settings']` 并断言 `expandable_segments=True`，保存 `allocator_config.json`。本机已验证该解析结果，HPC3排队任务也使用修正后的launcher；后续须以v2的真实配置和步数判断效果。
+
+## 18:01 的实际结论
+
+修正后的allocator使两组通过了原第81步，但HPC2数学两项仍在第110步遇到真实CUDA OOM。SIRCL此时仅约278 MiB reserved but unallocated，已分配76.57 GiB，剩余1.49 GiB却需要再申请3 GiB，已属于长样本下的实际容量限制。HPC3数学CODI也在110步OOM，SIRCL随后同样触发OOM回退。
+
+因此数学任务保留原四卡分配，自动改为 **batch16 / accumulation2 / global128 / GC=False**，使用同一allocator继续完整训练；四份数学副本均已触发同样的实际OOM回退。此处降低batch的依据是实际错误日志，未使用显存余量阈值。数学CODI与SIRCL最终保持同一microbatch配置；此前batch16的持续实测约1.94–1.96秒/步，HPC3训练部分约13小时，后续按新运行持续更新，不使用失败batch32的约9小时外推作为完成时间。
+
+HPC3 Qwen CommonsenseQA两项的batch32已完整完成训练与全部epoch评测，均无OOM，保留32。所有原失败产物与分配器解析证据完整保留；没有缩减数据、epoch或token预算，没有恢复HPC2 Slurm队列。

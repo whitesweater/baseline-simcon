@@ -293,6 +293,20 @@ def run(task, dry_run=False):
             ],
         )
         env = environment()
+        if task.get("cuda_allocator_conf"):
+            env["PYTORCH_CUDA_ALLOC_CONF"] = task["cuda_allocator_conf"]
+            probe = subprocess.check_output(
+                [
+                    sys.executable,
+                    "-c",
+                    "import json,torch; print(json.dumps(torch.cuda.memory._snapshot()['allocator_settings']))",
+                ],
+                env=env,
+                text=True,
+            )
+            allocator = json.loads(probe)
+            assert allocator.get("expandable_segments") is True, allocator
+            write(run_root / "allocator_config.json", allocator)
         visible = env.get("CUDA_VISIBLE_DEVICES", "0,1,2,3").split(",")
         assert len(visible) == 4, visible
         status.update(status="smoke_running")
