@@ -284,7 +284,9 @@ def worker(container, devices):
             pending = [
                 t
                 for t in plan["trials"]
-                if t["tokens"] == tokens and state(t)["status"] == "pending"
+                if t["tokens"] == tokens
+                and state(t)["status"] == "pending"
+                and (t["phase"] != "seed" or plan.get("seed_execution_enabled", True))
             ]
             if not pending:
                 trial = None
@@ -444,6 +446,8 @@ def maybe_add_fine(plan):
 
 def refill_seeds(plan):
     """Refill pending work after an arm has finished parameter search."""
+    if not plan.get("seed_refill_enabled", True):
+        return 0
     added = 0
     for tokens in [16, 32]:
         pending = sum(
@@ -529,7 +533,7 @@ def report(plan):
         )
     counts = {
         key: sum(r["status"] == key for r in rows)
-        for key in ["pending", "running", "completed", "failed"]
+        for key in ["pending", "running", "completed", "failed", "cancelled"]
     }
     monitor = STAGE / "monitor"
     monitor.mkdir(parents=True, exist_ok=True)
