@@ -4,14 +4,16 @@
 
 | ID | 作业号 | 模型 | 训练集 | 方法 | Epoch |
 | --- | --- | --- | --- | --- | ---: |
-| C01 | 736973 | Qwen3-0.6B-Base | CommonsenseQA | CODI | 15 |
+| C01 | 737455 | Qwen3-0.6B-Base | CommonsenseQA | CODI | 15 |
 | C02 | 736974 | Qwen3-0.6B-Base | CommonsenseQA | CODI+SIRCL | 15 |
-| C03 | 736975 | Llama-3.2-3B-Instruct | CommonsenseQA | CODI | 15 |
+| C03 | 737456 | Llama-3.2-3B-Instruct | CommonsenseQA | CODI | 15 |
 | C04 | 736976 | Llama-3.2-3B-Instruct | CommonsenseQA | CODI+SIRCL | 15 |
-| M01 | 736977 | Llama-3.2-3B-Instruct | GSM8K-Aug（icot） | CODI | 8 |
+| M01 | 737457 | Llama-3.2-3B-Instruct | GSM8K-Aug（icot） | CODI | 8 |
 | M02 | 736978 | Llama-3.2-3B-Instruct | GSM8K-Aug（icot） | CODI+SIRCL | 8 |
 
-提交时 6 个任务均为 `PENDING (Priority)`，不是已开始训练。实时状态见运行目录 `monitor/STATUS.md` 和 `monitor/progress.json`。
+上表为当前作业号。最初的纯 CODI 作业 736973、736975、736977 在四步 smoke 的首步后因 DDP 未使用参数检测关闭而失败，均未进入正式训练。已只为纯 CODI 开启 `ddp_find_unused_parameters=True`，保留失败目录到 `failed_attempts/`，并补投上表三个新作业；正在运行的 SIRCL 作业未中断。
+
+实时状态见运行目录 `monitor/STATUS.md` 和 `monitor/progress.json`。
 
 ## 本轮协议
 
@@ -22,6 +24,7 @@
 - 学习率 `3e-4`，cosine，warmup 0.03，梯度裁剪 2.0，bf16。
 - LoRA r=128、alpha=32；投影维度 Qwen 1024、LLaMA 3072；distillation factor 20。
 - 启用 gradient checkpointing，训练期间关闭并行 watcher 评测。
+- 纯 CODI 开启 DDP unused-parameter 检测；SIRCL 保持关闭。模型结构、优化器、训练预算和损失系数未因本次运行时修复而改变。
 - 每个正式四卡 allocation 内先运行 4 个 optimizer step 的 smoke，验证 DDP、数据路径、显存和有限 loss，再从预训练模型开始完整训练。Smoke 与正式训练输出分离。
 - 保留各 epoch checkpoint。训练后使用该作业分配到的四张卡分担 checkpoint 评测。
 - 最佳主指标 checkpoint 与最终 checkpoint 分开报告；数学任务同一行的其他指标跟随同一个 checkpoint，不拼接不同 checkpoint 的最优值。
@@ -35,7 +38,7 @@
 - 两种模型、tokenizer 和所有目标数据集已通过离线预检。Qwen3-0.6B-Base 已从 HPC2 同步，作业不依赖公网下载。
 - CommonsenseQA 原始训练集 8196 条、验证集 1221 条；数学原始训练集 385620 条。模型分词后过滤条数以各训练日志为准。
 - 数学评测：GSM8K 1319、SVAMP 200、GSM-Hard 1319、ASDiv 2305。
-- 六组训练参数已通过真实 HfArgumentParser 解析和 dry run。提交时 GPU smoke 尚未执行，须等调度开始。
+- 六组训练参数已通过真实 HfArgumentParser 解析和 dry run。修复后的两组 CommonsenseQA CODI 已通过四卡 smoke 并进入正式训练；数学 CODI 的补投作业状态以监控文件为准。
 
 ## 目录与监控
 

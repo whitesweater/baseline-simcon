@@ -14,10 +14,11 @@ import sys
 
 
 ROOT = Path(__file__).resolve().parents[2]
-STAGE = (
-    ROOT
-    / "CODI_rebuttal_runs/rebuttal_20260325/codi_qwen06b_llama3b_t6_hpc3_20261019_v1"
+STAGE_TAG = os.environ.get(
+    "CODI_T6_STAGE_TAG", "codi_qwen06b_llama3b_t6_hpc3_20261019_v1"
 )
+assert Path(STAGE_TAG).name == STAGE_TAG
+STAGE = ROOT / "CODI_rebuttal_runs/rebuttal_20260325" / STAGE_TAG
 CODE = STAGE / "code/CODI"
 PLAN = STAGE / "plan.json"
 
@@ -74,6 +75,7 @@ def prepare(qwen_path, llama_path):
                     if dataset == "commonsense"
                     else ["gsm8k", "svamp", "gsm-hard", "asdiv"]
                 ),
+                "ddp_find_unused_parameters": not sircl,
             }
         )
     write(
@@ -169,7 +171,9 @@ def train_command(task, smoke=False):
         "trajectory_space_type": "euclidean",
         "trajectory_loss_factor": task["lambda"],
         "trajectory_radius_threshold": task["radius"] or 2,
-        "ddp_find_unused_parameters": False,
+        "ddp_find_unused_parameters": task.get(
+            "ddp_find_unused_parameters", task["method"] == "codi"
+        ),
         "gradient_checkpointing": True,
         "dataloader_num_workers": 4,
         "dataloader_pin_memory": True,

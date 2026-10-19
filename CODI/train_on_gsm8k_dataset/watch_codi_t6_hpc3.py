@@ -15,7 +15,7 @@ def snapshot():
     jobs = json.loads((STAGE / "submission.json").read_text())["jobs"]
     identifiers = ",".join(job["job_id"] for job in jobs)
     queue = subprocess.run(
-        ["squeue", "-h", "-j", identifiers, "-o", "%i|%T|%M|%R"],
+        ["squeue", "--array", "-h", "-j", identifiers, "-o", "%i|%T|%M|%R"],
         capture_output=True,
         text=True,
         check=True,
@@ -91,7 +91,7 @@ def snapshot():
     }
     write(STAGE / "monitor/progress.json", report)
     lines = [
-        "# HPC3 six-token CODI jobs",
+        "# Four-GPU six-token CODI jobs",
         "",
         f"Checked: {report['checked_at']}",
         "",
