@@ -4,13 +4,18 @@ import argparse
 from concurrent.futures import ThreadPoolExecutor
 import csv
 from datetime import datetime, timezone
+import fcntl
 import hashlib
 import json
 import math
 import os
 from pathlib import Path
+import re
+import shutil
 import subprocess
 import sys
+
+from codi_gpu_monitor import GpuMonitor
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -174,7 +179,7 @@ def train_command(task, smoke=False):
         "ddp_find_unused_parameters": task.get(
             "ddp_find_unused_parameters", task["method"] == "codi"
         ),
-        "gradient_checkpointing": True,
+        "gradient_checkpointing": task.get("gradient_checkpointing", True),
         "dataloader_num_workers": 4,
         "dataloader_pin_memory": True,
         "dataloader_persistent_workers": True,
@@ -311,7 +316,15 @@ def run(task, dry_run=False):
         )
         status.update(status="training")
         write(status_path, status)
-        execute(train_command(task), run_root / "train.log", env)
+        devices = [
+            str(getattr(torch.cuda.get_device_properties(i), "uuid", ""))
+            for i in range(4)
+        ]
+        monitored_devices = (
+            devices if all(d.startswith("GPU-") for d in devices) else visible
+        )
+        with GpuMonitor(run_root, monitored_devices):
+            execute(train_command(task), run_root / "train.log", env)
         checkpoints = sorted(
             (run_root / "outputs").rglob("checkpoint-*"),
             key=lambda p: int(p.name.split("-")[-1]),
@@ -385,9 +398,62 @@ def run(task, dry_run=False):
         status.update(status="completed", completed_at=now())
         write(status_path, status)
     except BaseException as error:
-        status.update(status="failed", failed_at=now(), error=repr(error))
+        status.update(
+            failed_phase=status.get("status"),
+            status="failed",
+            failed_at=now(),
+            error=repr(error),
+        )
         write(status_path, status)
         raise
+
+
+def run_with_oom_fallback(task, dry_run=False):
+    """Try the requested batch; retry once only after a logged training CUDA OOM."""
+    try:
+        run(task, dry_run)
+    except subprocess.CalledProcessError:
+        fallback = task.get("oom_fallback_per_gpu_batch")
+        if not fallback or fallback >= task["per_gpu_batch"]:
+            raise
+        run_root = STAGE / "runs" / task["id"]
+        status = json.loads((run_root / "status.json").read_text())
+        if status.get("failed_phase") not in {"smoke_running", "training"}:
+            raise
+        evidence = ""
+        for name in ["smoke.log", "train.log"]:
+            path = run_root / name
+            if path.exists():
+                with path.open("rb") as handle:
+                    handle.seek(max(0, path.stat().st_size - 131072))
+                    evidence += handle.read().decode(errors="replace")
+        if not re.search(
+            r"CUDA out of memory|CUDA error: out of memory|torch\.OutOfMemoryError",
+            evidence,
+        ):
+            raise
+        assert task["global_batch"] % (task["gpus"] * fallback) == 0
+        archived = (
+            STAGE / "profile_trials" / (task["id"] + "_oom_" + now().replace(":", ""))
+        )
+        archived.parent.mkdir(exist_ok=True)
+        shutil.move(str(run_root), str(archived))
+        task = {
+            **task,
+            "per_gpu_batch": fallback,
+            "accumulation": task["global_batch"] // (task["gpus"] * fallback),
+            "fallback_reason": "Actual CUDA OOM in training; previous attempt retained at "
+            + str(archived),
+        }
+        with (STAGE / "plan.lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            plan = json.loads(PLAN.read_text())
+            plan["tasks"] = [
+                task if row["id"] == task["id"] else row for row in plan["tasks"]
+            ]
+            write(PLAN, plan)
+        print(json.dumps({"oom_fallback": task}), flush=True)
+        run(task)
 
 
 def main():
@@ -403,7 +469,9 @@ def main():
             parser.error("--prepare requires both model paths")
         prepare(args.qwen_path, args.llama_path)
     elif args.task is not None:
-        run(json.loads(PLAN.read_text())["tasks"][args.task], args.dry_run)
+        run_with_oom_fallback(
+            json.loads(PLAN.read_text())["tasks"][args.task], args.dry_run
+        )
     else:
         parser.error("Use --prepare or --task")
 

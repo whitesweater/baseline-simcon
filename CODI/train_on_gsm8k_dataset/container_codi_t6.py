@@ -130,6 +130,18 @@ def snapshot():
         )
         status_path = stage / "runs" / task["id"] / "status.json"
         status = json.loads(status_path.read_text()) if status_path.exists() else {}
+        superseded = stage / "runs" / task["id"] / "superseded.json"
+        if superseded.exists() and claim["status"] in {"failed", "completed"}:
+            claim = {**claim, "status": "superseded"}
+            status = {
+                **status,
+                "status": "superseded",
+                "replacement": json.loads(superseded.read_text()),
+            }
+        resource_path = stage / "runs" / task["id"] / "resource_usage.json"
+        resources = (
+            json.loads(resource_path.read_text()) if resource_path.exists() else {}
+        )
         progress = {}
         for name in ["smoke.log", "train.log"]:
             logfile = stage / "runs" / task["id"] / name
@@ -142,7 +154,13 @@ def snapshot():
                 )
                 progress[name] = matches[-1] if matches else None
         rows.append(
-            {"task": task, "claim": claim, "runtime": status, "progress": progress}
+            {
+                "task": task,
+                "claim": claim,
+                "runtime": status,
+                "progress": progress,
+                "resources": resources,
+            }
         )
     driver.write(
         stage / "monitor/progress.json", {"checked_at": driver.now(), "tasks": rows}
@@ -183,7 +201,9 @@ def snapshot():
         ),
         flush=True,
     )
-    return all(row["claim"]["status"] in {"completed", "failed"} for row in rows)
+    return all(
+        row["claim"]["status"] in {"completed", "failed", "superseded"} for row in rows
+    )
 
 
 def main():
@@ -192,7 +212,9 @@ def main():
     parser.add_argument("--devices", default="0,1,2,3")
     parser.add_argument("--watch", action="store_true")
     parser.add_argument("--once", action="store_true")
+    parser.add_argument("--interval-seconds", type=int, default=1800)
     args = parser.parse_args()
+    assert args.interval_seconds >= 30
     assert "hpc2_containers" in driver.STAGE.name, driver.STAGE
     if args.watch or args.once:
         if args.watch:
@@ -202,13 +224,13 @@ def main():
                     "pid": os.getpid(),
                     "hostname": socket.gethostname(),
                     "started_at": driver.now(),
-                    "interval_seconds": 1800,
+                    "interval_seconds": args.interval_seconds,
                 },
             )
         while True:
             if snapshot() or args.once:
                 break
-            subprocess.run(["sleep", "1800"], check=True)
+            subprocess.run(["sleep", str(args.interval_seconds)], check=True)
     elif args.container:
         worker(args.container, args.devices)
     else:

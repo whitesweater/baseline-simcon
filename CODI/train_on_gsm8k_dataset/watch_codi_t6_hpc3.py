@@ -62,6 +62,10 @@ def snapshot():
         path = STAGE / "runs" / job["task_id"]
         status_file = path / "status.json"
         status = json.loads(status_file.read_text()) if status_file.exists() else {}
+        resources_file = path / "resource_usage.json"
+        resources = (
+            json.loads(resources_file.read_text()) if resources_file.exists() else {}
+        )
         state = live.get(job["job_id"], history.get(job["job_id"], ["UNKNOWN"]))[0]
         progress = {}
         for name in ["smoke.log", "train.log"]:
@@ -92,6 +96,7 @@ def snapshot():
                 "live_queue": live.get(job["job_id"]),
                 "accounting": history.get(job["job_id"]),
                 "runtime": status,
+                "resources": resources,
                 "progress": progress,
             }
         )
@@ -156,7 +161,9 @@ def snapshot():
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--once", action="store_true")
+    parser.add_argument("--interval-seconds", type=int, default=1800)
     args = parser.parse_args()
+    assert args.interval_seconds >= 30
     if not args.once:
         write(
             STAGE / "monitor/handle.json",
@@ -164,14 +171,14 @@ def main():
                 "pid": os.getpid(),
                 "hostname": socket.gethostname(),
                 "started_at": now(),
-                "interval_seconds": 1800,
+                "interval_seconds": args.interval_seconds,
                 "mode": "read_only_monitor",
             },
         )
     while True:
         if snapshot() or args.once:
             break
-        subprocess.run(["sleep", "1800"], check=True)
+        subprocess.run(["sleep", str(args.interval_seconds)], check=True)
 
 
 if __name__ == "__main__":
