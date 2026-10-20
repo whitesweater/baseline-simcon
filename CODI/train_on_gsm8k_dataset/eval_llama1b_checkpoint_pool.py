@@ -330,7 +330,7 @@ def watch():
                 group = [row for row in rows if row["training_id"] == training_id]
                 best = max(
                     (row for row in group if row["dataset"] == "gsm8k"),
-                    key=lambda row: float(row["accuracy"]),
+                    key=lambda row: (int(row["correct"]), -int(row["epoch"])),
                 )
                 summaries.append(
                     {
@@ -338,6 +338,7 @@ def watch():
                         "final_epoch": 12,
                         "final_results": [row for row in group if row["epoch"] == 12],
                         "gsm8k_selected_best_epoch": best["epoch"],
+                        "selection_tie_break": "earliest_epoch",
                         "best_checkpoint_results": [
                             row for row in group if row["epoch"] == best["epoch"]
                         ],
