@@ -59,23 +59,75 @@ def bind():
     runtime.eval_command = eval_command
 
 
-def prepare(model_path):
+def prepare(model_path, source_stage=None):
     if (STAGE / "plan.json").exists():
         raise FileExistsError(STAGE / "plan.json")
     model = Path(model_path).resolve()
     config = json.loads((model / "config.json").read_text())
     assert config["hidden_size"] == 2048, config
     assert any(model.glob("*.safetensors")) or any(model.glob("*.bin")), model
-    sources = [ROOT / "CODI/train.py", ROOT / "CODI/test_multi_dataset.py"]
-    sources += sorted((ROOT / "CODI/src").glob("*.py"))
+    source_root = ROOT / "CODI"
+    if source_stage is not None:
+        source_stage = Path(source_stage).resolve()
+        source_root = source_stage / "code/CODI"
+        original_manifest = json.loads(
+            (source_stage / "code/source_manifest.json").read_text()
+        )
+        sources = [source_root / name for name in original_manifest]
+        for source in sources:
+            relative = str(source.relative_to(source_root))
+            assert (
+                hashlib.sha256(source.read_bytes()).hexdigest()
+                == original_manifest[relative]
+            )
+    else:
+        sources = [source_root / "train.py", source_root / "test_multi_dataset.py"]
+        sources += sorted((source_root / "src").glob("*.py"))
     manifest = {}
     for source in sources:
-        relative = source.relative_to(ROOT / "CODI")
+        relative = source.relative_to(source_root)
         target = STAGE / "code/CODI" / relative
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(source, target)
         manifest[str(relative)] = hashlib.sha256(target.read_bytes()).hexdigest()
+    train = STAGE / "code/CODI/train.py"
+    source = train.read_text()
+    original_training_sha256 = hashlib.sha256(source.encode()).hexdigest()
+    seed_line = "    transformers.set_seed(training_args.seed)\n"
+    model_line = "    model = CODI(model_args, training_args, lora_config)\n"
+    if seed_line not in source:
+        parser_line = (
+            "    model_args, data_args, training_args = "
+            "parser.parse_args_into_dataclasses()\n"
+        )
+        assert source.count(parser_line) == 1
+        source = source.replace(parser_line, parser_line + seed_line)
+    assert source.count(seed_line) == source.count(model_line) == 1
+    assert source.index(seed_line) < source.index(model_line)
+    assert "from record_codi_initialization import" not in source
+    train.write_text(
+        source.replace(
+            model_line,
+            model_line
+            + "    from record_codi_initialization import record_initialization\n"
+            + "    record_initialization(model, training_args)\n",
+        )
+    )
+    audit_helper = STAGE / "code/CODI/record_codi_initialization.py"
+    shutil.copy2(Path(__file__).with_name(audit_helper.name), audit_helper)
+    for path in [train, audit_helper]:
+        manifest[path.name] = hashlib.sha256(path.read_bytes()).hexdigest()
     runtime.write(STAGE / "code/source_manifest.json", manifest)
+    runtime.write(
+        STAGE / "code/initialization_policy.json",
+        {
+            "seed_before_model_construction": True,
+            "base_training_source_sha256": original_training_sha256,
+            "source_stage": str(source_stage) if source_stage else None,
+            "reference_scope": "Same seed and method family: baseline and SIRCL share full trainable and special-token fingerprints",
+            "verification_scope": "Every rank, smoke and formal initialization",
+        },
+    )
     launcher_manifest = {}
     for name in [
         Path(__file__).name,
@@ -126,6 +178,7 @@ def prepare(model_path):
                     "use_decoder": method.startswith("simcot"),
                     "ddp_find_unused_parameters": method.startswith("simcot"),
                     "gradient_checkpointing": False,
+                    "verify_initialization": True,
                     "cuda_allocator_conf": "expandable_segments:True",
                     "datasets": ["gsm8k", "svamp", "gsm-hard", "asdiv"],
                 }
@@ -141,6 +194,7 @@ def prepare(model_path):
             "scope": "LLaMA-3.2-1B-Instruct / GSM8K-Aug / six latent tokens / four methods / two new seeds",
             "historical_comparison": "A fresh matched 12-epoch comparison; do not pool with historical unequal-budget runs or old seeds",
             "automatic_seed_extension": False,
+            "initialization_policy": "Seed before model construction; verify all ranks against the common per-seed/per-family initialization fingerprint",
             "oom_policy": "stop and preserve artifacts; no automatic per-seed batch changes",
         },
     )
@@ -154,12 +208,26 @@ def verify_launchers():
         assert hashlib.sha256((directory / name).read_bytes()).hexdigest() == expected
 
 
+def configure_initialization_audit(task):
+    if not task.get("verify_initialization", False):
+        return
+    family = "simcot" if task["use_decoder"] else "codi"
+    os.environ["CODI_INIT_AUDIT_DIR"] = str(
+        STAGE / "runs" / task["id"] / "initialization"
+    )
+    os.environ["CODI_INIT_REFERENCE_FILE"] = str(
+        STAGE / "initialization" / f"{family}_seed{task['seed']}.json"
+    )
+
+
 def snapshot():
     plan = json.loads((STAGE / "plan.json").read_text())
     submission = json.loads((STAGE / "submission.json").read_text())
-    array_id = submission["array_job_id"]
+    array_ids = submission.get("array_job_ids") or [submission["array_job_id"]]
+    query_ids = ",".join(array_ids)
+    jobs_by_task = {job["task_id"]: job["job_id"] for job in submission["jobs"]}
     queue = subprocess.run(
-        ["squeue", "--array", "-h", "-j", array_id, "-o", "%i|%T|%M|%R"],
+        ["squeue", "--array", "-h", "-j", query_ids, "-o", "%i|%T|%M|%R"],
         capture_output=True,
         text=True,
         check=True,
@@ -171,7 +239,7 @@ def snapshot():
             "-n",
             "-P",
             "-j",
-            array_id,
+            query_ids,
             "--format=JobID,State,Elapsed,ExitCode",
         ],
         capture_output=True,
@@ -185,13 +253,13 @@ def snapshot():
         if "|" in line
     }
     rows = []
-    for index, task in enumerate(plan["tasks"]):
+    for task in plan["tasks"]:
         directory = STAGE / "runs" / task["id"]
         status_path = directory / "status.json"
         status = json.loads(status_path.read_text()) if status_path.exists() else {}
         usage_path = directory / "resource_usage.json"
         usage = json.loads(usage_path.read_text()) if usage_path.exists() else {}
-        job_id = f"{array_id}_{index}"
+        job_id = jobs_by_task[task["id"]]
         scheduler = live.get(job_id, history.get(job_id, ["UNKNOWN"]))
         rows.append(
             {
@@ -269,6 +337,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--prepare", action="store_true")
     parser.add_argument("--model-path")
+    parser.add_argument("--source-stage", type=Path)
     parser.add_argument("--task", type=int, choices=range(8))
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--watch", action="store_true")
@@ -278,7 +347,7 @@ def main():
     if args.prepare:
         if not args.model_path:
             parser.error("--prepare requires --model-path")
-        prepare(args.model_path)
+        prepare(args.model_path, args.source_stage)
     elif args.watch:
         runtime.write(
             STAGE / "monitor/handle.json",
@@ -295,6 +364,7 @@ def main():
     elif args.task is not None:
         verify_launchers()
         task = json.loads((STAGE / "plan.json").read_text())["tasks"][args.task]
+        configure_initialization_audit(task)
         if not args.dry_run:
             assert os.environ.get(
                 "SLURM_JOB_ID"
