@@ -97,13 +97,17 @@ def prepare(model_path):
         Path(__file__).with_name("record_codi_initialization.py"),
         STAGE / "code/CODI/record_codi_initialization.py",
     )
+    svamp = ROOT / "CODI/local_datasets/svamp/eval_42.json"
+    asset = STAGE / "code/CODI/local_datasets/svamp/eval_42.json"
+    asset.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(svamp, asset)
     runtime.write(
         STAGE / "code/source_manifest.json",
         {
             str(p.relative_to(STAGE / "code/CODI")): hashlib.sha256(
                 p.read_bytes()
             ).hexdigest()
-            for p in (STAGE / "code/CODI").rglob("*.py")
+            for p in [*(STAGE / "code/CODI").rglob("*.py"), asset]
         },
     )
     runtime.write(

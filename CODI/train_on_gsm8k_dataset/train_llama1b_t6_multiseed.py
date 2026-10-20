@@ -117,6 +117,14 @@ def prepare(model_path, source_stage=None):
     shutil.copy2(Path(__file__).with_name(audit_helper.name), audit_helper)
     for path in [train, audit_helper]:
         manifest[path.name] = hashlib.sha256(path.read_bytes()).hexdigest()
+    # The evaluator resolves SVAMP relative to its isolated working directory.
+    svamp = ROOT / "CODI/local_datasets/svamp/eval_42.json"
+    asset = STAGE / "code/CODI/local_datasets/svamp/eval_42.json"
+    asset.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(svamp, asset)
+    manifest[str(asset.relative_to(STAGE / "code/CODI"))] = hashlib.sha256(
+        asset.read_bytes()
+    ).hexdigest()
     runtime.write(STAGE / "code/source_manifest.json", manifest)
     runtime.write(
         STAGE / "code/initialization_policy.json",
