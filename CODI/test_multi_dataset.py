@@ -830,6 +830,17 @@ class ResultsManager:
             "predictions": predictions,
             "ground_truth": [str(a) for a in answers],
         }, os.path.join(run_dir, "predictions.json"))
+
+        if token_stats is not None:
+            counts = token_stats["output_tokens_per_sample"]
+            if len(counts) != len(predictions):
+                raise ValueError("Generated-token counts must align with predictions")
+            save_json({
+                **token_stats,
+                "total_output_tokens": sum(counts),
+                "includes_eos": True,
+                "excludes_prompt_and_latent_tokens": True,
+            }, os.path.join(run_dir, "token_stats.json"))
         
         # DEBUG: 保存模型原始输出（用于调试 extract_answer）
         if raw_outputs:
