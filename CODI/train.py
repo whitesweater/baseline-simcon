@@ -1169,6 +1169,8 @@ def extract_answer_number(sentence: str) -> float:
 def train():
     parser = transformers.HfArgumentParser((ModelArguments, DataArguments, TrainingArguments))
     model_args, data_args, training_args = parser.parse_args_into_dataclasses()
+    # Trainer seeds too late for the random LoRA, projector, and added token rows.
+    transformers.set_seed(training_args.seed)
 
     ##########################
     #       Peft Model       #
