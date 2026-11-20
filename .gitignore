@@ -274,3 +274,15 @@ latent_sweep_gsm8k/
 
 # Generated tables and figures from CODI/plots/plot_latent_sweep.py
 /CODI/plots/results1111/
+
+# Local conversation exports and manuscript copies
+/codex-session-*.md
+/nips2026_YuwenHao.pdf
+
+# Reproducible paper figure bundles: keep README and scripts under version control.
+/paper_figures_wander_*/figures/
+/paper_figures_wander_*/logs/
+/paper_figures_wander_*/index.html
+/paper_figures_wander_*/*_manifest.json
+/paper_figures_wander_*/original_files_before.json
+/paper_figures_wander_*/verification.json
