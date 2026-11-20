@@ -26,10 +26,11 @@
 
 ## 验证
 
-- 待推送历史的 218 个新增 blob 完成常见凭据格式扫描，未发现匹配；最大新增 blob 约 69 KB。
+- 原有 57 个待推送提交的 218 个新增 blob 完成常见凭据格式扫描，未发现匹配。整理提交后再次扫描全部待推送 blob，仍未发现匹配；最大文件为约 200 KB 的历史 HTML 汇报。
 - 八个 Python 文件完成语法检查和 Black 检查；资产准备和四个小型绘图辅助模块通过 Ruff。
 - 两个改动的 shell 文件通过 `bash -n`。
 - Qwen2.5 本地完整模型复用及 manifest 写入、环境 cache 覆盖、图库相对链接均通过临时目录 smoke 检查，未下载模型、未启动训练或评测任务。
 - 三个复制来的旧绘图模块全量 Ruff 检查仍有 63 项既存问题，主要为未使用导入、变量和导入位置；本次未重写这些历史分析代码。
+- 以下已有针对性测试全部通过：**63 passed in 94.16s**。测试文件为 `CODI/test_result_metrics.py`、`CODI/test_seed_statistics.py`，以及 `CODI/train_on_gsm8k_dataset/` 下的 `test_train_llama1b_launcher.py`、`test_codi_four_gpu.py`、`test_codi_length_gap_launcher.py`、`test_codi_t6_oom_fallback.py` 和 `test_latent_length_smoke_gate.py`。
 
 模型、数据、checkpoint、原始日志及生成图片继续留在本地；从新克隆复现绘图时需要先准备 README 所列的输入数据。
