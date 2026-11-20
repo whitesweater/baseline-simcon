@@ -32,7 +32,7 @@ while [[ $# -gt 0 ]]; do
       ;;
     *)
       echo "Unknown option: $1"
-      echo "Usage: $0 [--models llama1b llama3b llama8b qwen3 qwen3_8b qwen3_0p6b qwen3_1p7b] [--skip-datasets] [--force-datasets]"
+      echo "Usage: $0 [--models llama1b llama3b llama8b qwen3 qwen3_8b qwen3_0p6b qwen3_1p7b qwen2_5_0p5b] [--skip-datasets] [--force-datasets]"
       exit 1
       ;;
   esac
@@ -86,7 +86,8 @@ download_models() {
     for backend in modelscope hf-mirror hf; do
       switch_download_env "${backend}"
       echo "[try] ${model} via ${backend}"
-      if python "${SCRIPT_DIR}/prepare_assets.py" models \
+      # Model acquisition needs network access even when training defaults to offline.
+      if HF_HUB_OFFLINE=0 python "${SCRIPT_DIR}/prepare_assets.py" models \
           --backend "${backend}" \
           --dest-root "${CODI_MULTIMODEL_MODEL_ROOT}" \
           --manifest-root "${CODI_MULTIMODEL_MANIFEST_DIR}" \

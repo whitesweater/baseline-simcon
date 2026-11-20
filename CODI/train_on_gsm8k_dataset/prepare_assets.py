@@ -15,6 +15,12 @@ os.environ.setdefault("HF_HUB_DISABLE_XET", "1")
 
 
 MODEL_SPECS = {
+    "qwen2_5_0p5b": {
+        "dest_name": "Qwen2.5-0.5B-Instruct",
+        "local_env": "CODI_QWEN2_5_0P5B_PATH",
+        "modelscope_id": "Qwen/Qwen2.5-0.5B-Instruct",
+        "hf_id": "Qwen/Qwen2.5-0.5B-Instruct",
+    },
     "llama1b": {
         "dest_name": "Llama-3.2-1B-Instruct",
         "local_env": "CODI_LLAMA1B_PATH",
@@ -126,7 +132,9 @@ def ensure_parent(path: Path) -> None:
 
 def write_manifest(manifest_path: Path, payload: dict) -> None:
     ensure_parent(manifest_path)
-    manifest_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    manifest_path.write_text(
+        json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
 
 
 def remove_existing_path(path: Path) -> None:
@@ -161,7 +169,9 @@ def resolve_dataset_cache_dir(dataset_key: str) -> Path | None:
     return cache_path
 
 
-def resolve_external_model_dir(dest_root: Path, local_model_dir: Path | None) -> Path | None:
+def resolve_external_model_dir(
+    dest_root: Path, local_model_dir: Path | None
+) -> Path | None:
     if local_model_dir is None:
         return None
     try:
@@ -183,7 +193,9 @@ def ensure_stage_model_link(stage_model_dir: Path, ready_model_dir: Path) -> Non
     os.symlink(ready_model_dir, stage_model_dir, target_is_directory=True)
 
 
-def download_model(model_key: str, dest_root: Path, manifest_root: Path, backend: str) -> None:
+def download_model(
+    model_key: str, dest_root: Path, manifest_root: Path, backend: str
+) -> None:
     if model_key not in MODEL_SPECS:
         raise ValueError(f"Unknown model key: {model_key}")
 
@@ -219,7 +231,9 @@ def download_model(model_key: str, dest_root: Path, manifest_root: Path, backend
         return
 
     if local_model_dir:
-        print(f"[warn] local model path is not ready, will continue with remote download: {local_model_dir}")
+        print(
+            f"[warn] local model path is not ready, will continue with remote download: {local_model_dir}"
+        )
 
     download_dir = external_model_dir or model_dir
 
@@ -257,7 +271,9 @@ def download_model(model_key: str, dest_root: Path, manifest_root: Path, backend
         raise ValueError(f"Unsupported backend: {backend}")
 
     if not model_is_ready(download_dir):
-        raise RuntimeError(f"Model download did not produce a complete directory: {download_dir}")
+        raise RuntimeError(
+            f"Model download did not produce a complete directory: {download_dir}"
+        )
 
     if external_model_dir:
         print(f"[link] stage-model -> {download_dir} -> {model_dir}")
@@ -292,13 +308,19 @@ def warm_dataset(dataset_key: str, manifest_root: Path | None = None) -> None:
                     json.load(handle)
             manifest_payload["source"] = "local"
             if manifest_root is not None:
-                write_manifest(manifest_root / f"{dataset_key}.manifest.json", manifest_payload)
+                write_manifest(
+                    manifest_root / f"{dataset_key}.manifest.json", manifest_payload
+                )
             return
-        print(f"[dataset] local dataset missing for {dataset_key}, fallback to Hugging Face: {local_path}")
+        print(
+            f"[dataset] local dataset missing for {dataset_key}, fallback to Hugging Face: {local_path}"
+        )
 
     repo_id = spec.get("hf_id")
     if not repo_id:
-        raise RuntimeError(f"Dataset {dataset_key} has no available local path or Hugging Face source")
+        raise RuntimeError(
+            f"Dataset {dataset_key} has no available local path or Hugging Face source"
+        )
 
     split = spec.get("split")
     hf_config = spec.get("hf_config")
@@ -350,11 +372,15 @@ def warm_dataset(dataset_key: str, manifest_root: Path | None = None) -> None:
 
 
 def parse_args():
-    parser = argparse.ArgumentParser(description="Prepare stage-specific models or warm dataset caches.")
+    parser = argparse.ArgumentParser(
+        description="Prepare stage-specific models or warm dataset caches."
+    )
     subparsers = parser.add_subparsers(dest="command", required=True)
 
     model_parser = subparsers.add_parser("models")
-    model_parser.add_argument("--backend", required=True, choices=["modelscope", "hf-mirror", "hf"])
+    model_parser.add_argument(
+        "--backend", required=True, choices=["modelscope", "hf-mirror", "hf"]
+    )
     model_parser.add_argument("--dest-root", required=True)
     model_parser.add_argument("--manifest-root")
     model_parser.add_argument("--models", nargs="+", required=True)
@@ -371,12 +397,16 @@ def main():
     if args.command == "models":
         dest_root = Path(args.dest_root)
         dest_root.mkdir(parents=True, exist_ok=True)
-        manifest_root = Path(args.manifest_root).expanduser() if args.manifest_root else dest_root
+        manifest_root = (
+            Path(args.manifest_root).expanduser() if args.manifest_root else dest_root
+        )
         manifest_root.mkdir(parents=True, exist_ok=True)
         for model_key in args.models:
             download_model(model_key, dest_root, manifest_root, args.backend)
     elif args.command == "datasets":
-        manifest_root = Path(args.manifest_root).expanduser() if args.manifest_root else None
+        manifest_root = (
+            Path(args.manifest_root).expanduser() if args.manifest_root else None
+        )
         if manifest_root is not None:
             manifest_root.mkdir(parents=True, exist_ok=True)
         for dataset_key in args.datasets:
