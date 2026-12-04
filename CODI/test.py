@@ -137,9 +137,7 @@ def evaluation(model_args, data_args, training_args):
         if tokenizer.pad_token_id is None: # error handling
             tokenizer.pad_token_id = tokenizer.convert_tokens_to_ids('[PAD]')
 
-    device = "cuda"
-    model = model.to('cuda')
-    model.to(torch.bfloat16)
+    model = model.to(device=device, dtype=torch.bfloat16)
     # import pdb; pdb.set_trace()
     ######################
     #      dataset       #
@@ -147,7 +145,10 @@ def evaluation(model_args, data_args, training_args):
     logging.warning("Downloading Data")
     question_name = "question"
     answer_name = "answer"
-    if "gsm-hard" == data_args.data_name:
+    if data_args.eval_data_path is not None:
+        with open(data_args.eval_data_path, encoding="utf-8") as source:
+            test_set = json.load(source)
+    elif "gsm-hard" == data_args.data_name:
         # dataset = load_dataset("juyoung-trl/gsm-hard")
         # test_set = dataset['train']
         # question_name = "instruction"
@@ -183,7 +184,7 @@ def evaluation(model_args, data_args, training_args):
     # get numerical answer
     for example in test_set:
         example = example[answer_name]
-        if isinstance(example, bool):
+        if isinstance(example, (bool, int, float)):
             answer.append(example)
             continue
         if example in ["True", "False"]:
@@ -305,20 +306,19 @@ def evaluation(model_args, data_args, training_args):
                     latent_embd = latent_embd + model_args.soft_weight * soft_embeds
 
             if training_args.remove_eos:
-                eot_emb = model.get_embd(model.codi, model.model_name)(torch.tensor([model.eot_id], dtype=torch.long, device='cuda')).unsqueeze(0).to(device)
+                eot_emb = model.get_embd(model.codi, model.model_name)(torch.tensor([model.eot_id], dtype=torch.long, device=device)).unsqueeze(0).to(device)
             else:
-                eot_emb = model.get_embd(model.codi, model.model_name)(torch.tensor([model.eot_id, tokenizer.eos_token_id], dtype=torch.long, device='cuda')).unsqueeze(0).to(device)
+                eot_emb = model.get_embd(model.codi, model.model_name)(torch.tensor([model.eot_id, tokenizer.eos_token_id], dtype=torch.long, device=device)).unsqueeze(0).to(device)
             
             eot_emb = eot_emb.expand(batch["input_ids"].size(0), -1, -1)
 
             output = eot_emb
             
             seq_len = 0
-            finished = torch.zeros(batch_size, dtype=torch.bool, device="cuda")  # Track EOS for each sequence
+            finished = torch.zeros(batch_size, dtype=torch.bool, device=device)
             pred_tokens = [[] for _ in range(batch_size)]
             for i in range(gen_kwargs["max_new_tokens"]):
                 seq_len += 1
-                import pdb; pdb.set_trace()
                 out = model.codi(
                         inputs_embeds=output,
                         output_hidden_states=False,
@@ -332,7 +332,7 @@ def evaluation(model_args, data_args, training_args):
 
                 # implement the sampling process
                 if training_args.greedy:
-                    next_token_ids = torch.argmax(logits, dim=-1).squeeze(-1)
+                    next_token_ids = torch.argmax(logits, dim=-1)
                 else:
                     logits /= gen_kwargs["temperature"]
                     if gen_kwargs["top_k"] > 1:
@@ -386,14 +386,19 @@ def evaluation(model_args, data_args, training_args):
                     print(f"Prediction={extract_answer_number(decoded_pred)}; Groundtruth={answer[step*data_args.batch_size+mini_step]}")
                     print("")
                 ans_pred_list.append(extract_answer_number(decoded_pred))
-    write_json({"ans": ans_pred_list}, f"/mnt/shared-storage-user/weixilin/MLLM/coconut/codi/results/{data_args.data_name}.json")
+    output_dir = data_args.eval_output_dir
+    if output_dir is None:
+        output_dir = "/mnt/shared-storage-user/weixilin/MLLM/coconut/codi/results"
+    else:
+        os.makedirs(output_dir, exist_ok=True)
+    write_json({"ans": ans_pred_list}, os.path.join(output_dir, f"{data_args.data_name}.json"))
     accuracy = compute_accuracy(answer, ans_pred_list)
 
     print(f"adapter: {model_args.adapter_name_or_path} | GSM8K test accuracy: {100*accuracy:.2f}% | ")
     print(f"average length of COT: {sum(len_cot)/len(len_cot)}")
     # import pdb; pdb.set_trace()
     if model_args.save_ablation:
-        save_jsonl_line(f"/mnt/shared-storage-user/weixilin/MLLM/coconut/codi/results/{data_args.data_name}.jsonl", {'model_name': '-'.join(model_args.ckpt_dir.split('/')[5:]), 'data_name': data_args.data_name, 'soft_weight': model_args.soft_weight, 'acc.': accuracy})
+        save_jsonl_line(os.path.join(output_dir, f"{data_args.data_name}.jsonl"), {'model_name': '-'.join(model_args.ckpt_dir.split('/')[5:]), 'data_name': data_args.data_name, 'soft_weight': model_args.soft_weight, 'acc.': accuracy})
     return 100*accuracy
 
 def extract_answer_number(sentence: str) -> float:
@@ -402,9 +407,7 @@ def extract_answer_number(sentence: str) -> float:
     if not pred:
         if "commonsense" in data_args.data_name:
             pred = sentence.split("The answer is:")[-1].strip()
-            if pred[0] not in "ABCDE":
-                raise ValueError
-            return pred[0]
+            return pred[0] if pred and pred[0] in "ABCDE" else float("inf")
         elif "strategy" in data_args.data_name or "prontoqa" in data_args.data_name.lower():
             if "True" in sentence:
                 return True

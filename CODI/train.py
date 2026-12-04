@@ -82,6 +82,8 @@ class CustomTrainer(Trainer):
                 "distill_loss": _to_scalar(outputs.get("distill_loss")),
                 "ref_ce_loss": _to_scalar(outputs.get("ref_ce_loss")),
             }
+            if "trajectory_loss" in outputs:
+                logs["trajectory_loss"] = _to_scalar(outputs["trajectory_loss"])
             if not hasattr(self, "is_global_zero") or self.is_global_zero:
                 self.log(logs)
         #"ce_loss": ce_loss_total, "mse_loss": mse_loss_total, "ref_ce_loss": ref_ce_loss
@@ -195,8 +197,8 @@ def train():
             match_indices = (tokens.unfold(0, len(answer_prompts[0]), 1) == answer_prompts[0]).all(dim=1).nonzero(as_tuple=True)[0].item()
             answer_token_id = match_indices + len(answer_prompts[0])
             return answer_token_id
-        except Exception:
-            breakpoint()
+        except RuntimeError as error:
+            raise ValueError("Expected exactly one 'The answer is:' marker in the training example.") from error
         
     # def get_steps_
 
@@ -267,7 +269,12 @@ def train():
 
             token_nums = []
             # import pdb; pdb.set_trace()
-            raw_data = read_json('/mnt/shared-storage-user/weixilin/MLLM/coconut/data/gsm_train_clean.json')            
+            if raw_data is None:
+                if training_args.icot_train_path is not None:
+                    with open(training_args.icot_train_path, encoding="utf-8") as source:
+                        raw_data = json.load(source)
+                else:
+                    raw_data = read_json('/mnt/shared-storage-user/weixilin/MLLM/coconut/data/gsm_train_clean.json')
             for num_iter, example in tqdm(enumerate(raw_data)):
                 if 'cot' not in example: 
                     example['cot'] = example['steps']

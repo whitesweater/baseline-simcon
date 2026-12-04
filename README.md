@@ -1,97 +1,125 @@
-<!-- <p align="center" width="100%">
-<img src="./docs/static/images/logo_resize.png"  width="80%">
-</p> -->
+# SIRCL for CODI and SIM-CoT
 
-<div align="center">
-    <h1 align="center"> SIM-CoT: Supervised Implicit Chain-of-Thought
-    </h1>
-</div>
+SIRCL adds a training loss to CODI and SIM-CoT. For each example, it computes
+the centroid of the `T` generated latent states before projection. It averages
+`max(0, distance - R)` across states and examples, using Euclidean distance to
+the centroid. The training objective weights this penalty by `λ`.
+[Loss implementation](CODI/src/trajectory_consistency.py)
 
-<p align="center">
-  <img src="assets/coconut_teaser.png">
-</p>
+This release includes training and evaluation launchers for the three paper
+backbones.
 
+## Setup
 
-- **Authors**: [Xilin Wei](https://github.com/Wiselnn570), [Xiaoran Liu](https://scholar.google.de/citations?user=Qe6F4J4AAAAJ&hl=en), [Yuhang Zang](https://yuhangzang.github.io), [Xiaoyi Dong](https://lightdxy.github.io), [Yuhang Cao](https://scholar.google.com/citations?user=sJkqsqkAAAAJ&hl=en), [Jiaqi Wang](https://myownskyw7.github.io/), [Xipeng Qiu](https://xpqiu.github.io/en.html), [Dahua Lin](http://dahua.site/)
-- **Institutes**: Fudan University; Shanghai AI Laboratory; The Chinese University of Hong Kong; Shanghai Innovation Institute; 
-- **Resources**: [📖[Paper](https://arxiv.org/pdf/2509.20317)] [[🏠Project Page]()] [[🤗Huggingface](https://huggingface.co/collections/Wiselnn/sim-cot-supervised-implicit-chain-of-thought-68d895b00576f6166c19ab4f)]
-## 💡 Highlights
+The GPU recipes use Python 3.10+ on Linux with CUDA and bfloat16 support.
 
-- 🔥 **Latent Instability in Implicit CoT:** We systematically analyze the limitations of implicit Chain-of-Thought methods and reveal a **latent instability issue**—as the number of implicit tokens increases, models tend to collapse into homogeneous latent states that lose operator semantics.  
-
-- 🔥 **Step-Level Supervision with SIM-CoT:** We propose **S**upervised **IM**plicit-CoT (**SIM-CoT**), a plug-and-play module that introduces **step-level supervision** via an auxiliary decoder. This stabilizes optimization, prevents collapse, and ensures that latent tokens capture meaningful reasoning steps.
-
-- 🔥 **Strong and Consistent Performance:** SIM-CoT consistently outperforms both explicit and implicit baselines. On GPT-2, it exceeds supervised CoT by **+2.1%**, Coconut by **+8.2%**, and CODI by **+4.3%**. Across larger LLaMA models (1B/3B/8B), it delivers **+1.5% to +9.0%** gains, and remains stable even with **8–16 implicit tokens**, where prior methods collapse.  
-
-- 🔥 **Efficiency and Interpretability:** SIM-CoT adds **no extra inference cost** since the auxiliary decoder is discarded after training. It also provides **interpretability**, allowing each latent token to be decoded into a human-readable reasoning step.  
-
-## 📜 News
-
-**[2025/9/24]** [Code]() and [Paper](https://arxiv.org/pdf/2509.20317) are released!
-
-## 👨‍💻 Todo
-
-- [x] Code Release
-- [x] Checkpoint Release
-- [x] Usage Instructions Release
-
-
-## 🛠️ Usage
-
-### 1. Clone the repository
 ```bash
-git clone https://github.com/InternLM/SIM-CoT.git
-cd SIM-CoT
+git clone --single-branch --branch release/simcot-sircl https://github.com/whitesweater/baseline-simcon.git
+cd baseline-simcon
+python -m pip install -r CODI/requirements.txt
 ```
 
-### 2. Install dependencies
-```bash
-pip install -r requirements.txt
+## Paper models
+
+| Backbone | Training script | Evaluation script | Projection dim |
+| --- | --- | --- | ---: |
+| LLaMA-3.2-1B-Instruct | [train_llama1b.sh](CODI/scripts/train_llama1b.sh) | [eval_llama1b.sh](CODI/scripts/eval_llama1b.sh) | 2048 |
+| LLaMA-3.2-3B-Instruct | [train_llama3b.sh](CODI/scripts/train_llama3b.sh) | [eval_llama3b.sh](CODI/scripts/eval_llama3b.sh) | 3072 |
+| Qwen3-0.6B-Base | [train_qwen3_0p6b.sh](CODI/scripts/train_qwen3_0p6b.sh) | [eval_qwen3_0p6b.sh](CODI/scripts/eval_qwen3_0p6b.sh) | 1024 |
+
+The launchers select the matching Hugging Face model ID and projection size.
+To use a local copy of the base model, set `MODEL_PATH` to a directory whose
+name contains `llama` or `qwen`.
+
+## Train
+
+Choose a model-specific training script and set `METHOD`.
+
+| `METHOD` | Decoder supervision | SIRCL loss |
+| --- | --- | --- |
+| `codi` | Off | Off |
+| `codi-sircl` | Off | On |
+| `simcot` | On | Off |
+| `simcot-sircl` (default) | On | On |
+
+For GSM8K-Aug (`DATA_NAME=icot`, the training default), set `TRAIN_DATA` to a
+local JSON array. Each record needs a `question`, an `answer` string ending in
+the numeric answer, and either a `cot` string or a list of `steps` strings.
+SIM-CoT reads reasoning steps marked with `<<...>>` for decoder supervision.
+
+```json
+[
+  {
+    "question": "A box holds 3 red balls and 2 blue balls. How many balls are in the box?",
+    "cot": "There are <<3+2=5>> 5",
+    "answer": "5"
+  }
+]
 ```
 
----
+For CommonsenseQA training, set `DATA_NAME=commonsense` to load the
+`train` split of `zen-E/CommonsenseQA-GPT4omini`.
 
-### 3. Training with Coconut + SIM-CoT
+Run the LLaMA-1B SIRCL variant on GSM8K-Aug with this command.
 
-#### Step 1: Train the Coconut baseline
 ```bash
-cd Coconut
-torchrun --nnodes 1 --nproc_per_node 8 run.py args/gsm_coconut.yaml
+TRAIN_DATA=/path/to/gsm8k_aug_train.json \
+METHOD=simcot-sircl OUTPUT_DIR=./outputs \
+bash CODI/scripts/train_llama1b.sh
 ```
 
-#### Step 2: Continue training with SIM-CoT
-Select a checkpoint that has been expanded to predefined implicit tokens, then continue training with SIM-CoT:
-```bash
-torchrun --nnodes 1 --nproc_per_node 8 run.py args/gsm_simcot.yaml
+The model-specific launchers default to `NUM_LATENT=6` and `NPROC_PER_NODE=4`.
+Set `NPROC_PER_NODE`, `BATCH_SIZE`, and `GRAD_ACC` for your GPU setup. Set
+`SIRCL_RADIUS` and `SIRCL_WEIGHT` to override the regularization defaults.
+
+### GSM8K-Aug launcher defaults
+
+| Backbone and method | Learning rate | Batch per device | Epochs | SIRCL radius | SIRCL weight |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| LLaMA-3.2-1B-Instruct, with SIRCL | `8e-4` | 32 | 10 | 2 | 0.1 |
+| LLaMA-3.2-3B-Instruct, with SIRCL | `3e-4` | 16 | 10 | 2 | 0.1 |
+| Qwen3-0.6B-Base, SIM-CoT | `3e-4` | 96 | 10 | — | — |
+| Qwen3-0.6B-Base, SIM-CoT + SIRCL | `3e-4` | 96 | 20 | 6 | 0.05 |
+
+The Qwen3 script sets `WARMUP_RATIO=0.05` and `MAX_GRAD_NORM=1.0`.
+
+By default, training saves a checkpoint after each epoch under
+`OUTPUT_DIR` (`./outputs`). The run directory follows this layout.
+
+```text
+<OUTPUT_DIR>/<EXPT_NAME>/<model>/ep_<epochs>/lr_<learning-rate>/seed_<seed>/checkpoint-<step>/
 ```
 
----
+`EXPT_NAME` defaults to `<DATA_NAME>-<METHOD>` and `SEED` defaults to `11`.
 
-### 4. Evaluation with Coconut + SIM-CoT
+## Evaluate
+
+Use the evaluation script for the same backbone and set `CKPT_DIR` to the
+trained checkpoint directory. If you overrode `MODEL_PATH` or `PROJECTION_DIM`
+during training, pass the same values here. Set `NUM_LATENT` to the desired
+evaluation budget.
+
+For GSM8K (the evaluation default), GSM-Hard, SVAMP, or ASDiv, set `DATA_NAME`
+to `gsm8k`, `gsm-hard`, `svamp`, or `asdiv` and provide a local JSON array
+with `question` and `answer` fields in `EVAL_DATA`. For
+`DATA_NAME=commonsense`, the evaluator uses the `validation` split of
+`zen-E/CommonsenseQA-GPT4omini` by default and accepts an optional local
+`EVAL_DATA` file.
+
 ```bash
-torchrun --nnodes 1 --nproc_per_node 8 run.py args/gsm_simcot_eval.yaml
+CKPT_DIR=/path/to/checkpoint-1000 \
+DATA_NAME=gsm8k EVAL_DATA=/path/to/gsm8k_test.json \
+EVAL_OUTPUT_DIR=./outputs/eval/checkpoint-1000 \
+bash CODI/scripts/eval_llama1b.sh
 ```
 
----
+The evaluator prints accuracy and writes predictions to
+`EVAL_OUTPUT_DIR/<dataset>.json`.
 
-### 5. Training with CODI + SIM-CoT
-```bash
-cd CODI
-bash scripts/train_llama3b_gsm8k-aug-decoder-2.sh
-```
+## Attribution and license
 
----
-
-### 6. Evaluation with CODI + SIM-CoT
-```bash
-bash CODI/scripts/test_llama3b-copy.sh
-```
-
-
-
-## ✒️ Citation
-
-If you find our work helpful for your research, please consider giving a star ⭐ and citation 📝
+This release builds on the original SIM-CoT implementation.
+[Upstream SIM-CoT repository](https://github.com/InternLM/SIM-CoT)
 
 ```bibtex
 @article{wei2025simcot,
@@ -102,9 +130,8 @@ If you find our work helpful for your research, please consider giving a star �
 }
 ```
 
-## ❤️ Acknowledgments
+The upstream implementation builds on CODI and Coconut.
+[CODI](https://github.com/zhenyi4/codi) ·
+[Coconut](https://github.com/facebookresearch/coconut)
 
-- [Coconut](https://github.com/facebookresearch/coconut): The codebase we built upon. Thanks for their wonderful work.
-- [CODI](https://github.com/zhenyi4/codi): Our work is based on this codebase; we are grateful for their valuable contribution.
-- [LLaMA series](https://huggingface.co/meta-llama/collections): The amazing open-sourced large language model!
-- [GPT2](https://huggingface.co/openai-community/gpt2): An impressive open-source large language model!
+See the Apache 2.0 license for distribution terms. [LICENSE](LICENSE)

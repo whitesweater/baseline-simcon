@@ -20,6 +20,9 @@ import random
 import copy
 from torch.cuda.amp import autocast
 from typing import List, Sequence, Iterable, Union, Optional
+
+from src.trajectory_consistency import TrajectoryConsistencyLoss
+
 device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
 
@@ -73,6 +76,12 @@ class DataArguments:
         },
     )
     batch_size: int = field(default=1, metadata={"help": "batch size during inference"})
+    eval_data_path: Optional[str] = field(
+        default=None, metadata={"help": "Path to a local evaluation JSON file."}
+    )
+    eval_output_dir: Optional[str] = field(
+        default=None, metadata={"help": "Directory for evaluation results."}
+    )
 
 @dataclass
 class TrainingArguments(transformers.TrainingArguments):
@@ -100,7 +109,9 @@ class TrainingArguments(transformers.TrainingArguments):
         default="default",
         metadata={"help": "Experiment name"},
     )
-    icot_train_path: str = field(default="/users/k24020023/efficient_cot/icae/code/coconut/icot_gsm8k/train.txt", metadata={"help":"The training data path"})
+    icot_train_path: Optional[str] = field(
+        default=None, metadata={"help": "Path to a local GSM8K-Aug JSON file."}
+    )
     num_latent: int = field(default=5, metadata={"help": "The number of latent for training or inference."})
     use_lora: bool = field(default=True, metadata={"help": "Use lora or not."})
     greedy: bool = field(default=False, metadata={"help": "Greedy decoding during inference."})
@@ -124,6 +135,15 @@ class TrainingArguments(transformers.TrainingArguments):
     log_full: bool = field(default=False, metadata={"help": "Log all losses."})
     print_loss: bool = field(default=True)
     max_token_num: int = field(default=1000, metadata={"help": "Limit the longest data to avoid OOM."})
+    use_trajectory_consistency: bool = field(
+        default=False, metadata={"help": "Enable the SIRCL training loss."}
+    )
+    trajectory_radius_threshold: float = field(
+        default=2.0, metadata={"help": "Radius around each latent trajectory centroid."}
+    )
+    trajectory_loss_factor: float = field(
+        default=0.1, metadata={"help": "Weight of SIRCL in the training objective."}
+    )
 
 def print_trainable_parameters(model):
     trainable_parameters = 0
@@ -283,7 +303,6 @@ class CODI(torch.nn.Module):
                     torch_dtype=(
                         torch.float16 if training_args.bf16 is False else torch.bfloat16
                     ),
-                    use_flash_attention_2=False,
                     resume_download=True,
                 )
         else:
@@ -292,7 +311,6 @@ class CODI(torch.nn.Module):
                     torch_dtype=(
                         torch.float16 if training_args.bf16 is False else torch.bfloat16
                     ),
-                    use_flash_attention_2=False,
                     resume_download=True,
                     quantization_config=transformers.BitsAndBytesConfig(
                         load_in_4bit=True,
@@ -309,7 +327,6 @@ class CODI(torch.nn.Module):
                     torch_dtype=(
                         torch.float16 if training_args.bf16 is False else torch.bfloat16
                     ),
-                    use_flash_attention_2=False,
                     resume_download=True,
                 )
                 if self.codi.lm_head.in_features == self.decoder.lm_head.in_features:
@@ -329,7 +346,6 @@ class CODI(torch.nn.Module):
                         torch_dtype=(
                             torch.float16 if training_args.bf16 is False else torch.bfloat16
                         ),
-                        use_flash_attention_2=False,
                         resume_download=True,
                     )
         
@@ -396,6 +412,12 @@ class CODI(torch.nn.Module):
         self.explain_loss_factor = training_args.explain_loss_factor
         # general 
         self.fix_attn_mask = training_args.fix_attn_mask
+
+        self.trajectory_consistency_loss = None
+        if training_args.use_trajectory_consistency:
+            self.trajectory_consistency_loss = TrajectoryConsistencyLoss(
+                training_args.trajectory_radius_threshold
+            )
 
         if self.tokenizer.pad_token_id is None:
             self.tokenizer.add_special_tokens({'pad_token': '[PAD]'})
@@ -475,6 +497,27 @@ class CODI(torch.nn.Module):
                                        eot_id=self.tokenizer.eos_token_id, pad_id=self.tokenizer.pad_token_id, 
                                        stop_ids=(self.tokenizer.eos_token_id, self.tokenizer.pad_token_id))
                 steps_pad_list = pad_steps(steps_list, pad_id=self.tokenizer.pad_token_id)
+            elif "qwen" in self.model_name.lower():
+                starts = [
+                    self.tokenizer.encode(marker, add_special_tokens=False)
+                    for marker in ("<<", " <<")
+                ]
+                start_ids = tuple(ids[0] for ids in starts if len(ids) == 1)
+                end_ids = self.tokenizer.encode(">>", add_special_tokens=False)
+                if not start_ids or len(end_ids) != 1:
+                    raise ValueError("The Qwen tokenizer must support '<<' and '>>' step markers.")
+                eos_id = self.tokenizer.eos_token_id
+                pad_id = self.tokenizer.pad_token_id
+                steps_list = get_steps(
+                    ref_input_ids,
+                    self.num_latent + 1,
+                    start_ids=start_ids,
+                    end_id=end_ids[0],
+                    eot_id=eos_id,
+                    pad_id=pad_id,
+                    stop_ids=(eos_id, pad_id),
+                )
+                steps_pad_list = pad_steps(steps_list, pad_id=pad_id)
 
             else:
                 raise ValueError("no implementaion")
@@ -593,6 +636,7 @@ class CODI(torch.nn.Module):
         model_answer_position = model_answer_position - 1
         ref_answer_position = ref_answer_position -1
       
+        latent_states = []
         num_latent = self.num_latent
         if self.num_latent != 0:
             for i in range(num_latent):
@@ -603,6 +647,8 @@ class CODI(torch.nn.Module):
                 # outputs = self.codi(inputs_embeds=latent_embd, use_cache=True, output_hidden_states=True, past_key_values=past_key_values)
                 past_key_values = outputs.past_key_values
                 latent_embd = outputs.hidden_states[-1][:, -1, :].unsqueeze(1)
+                if self.trajectory_consistency_loss is not None:
+                    latent_states.append(latent_embd.squeeze(1))
                 if self.use_prj:
                     with autocast(dtype=torch.bfloat16, enabled=True):
                         latent_embd = self.prj(latent_embd)
@@ -746,6 +792,13 @@ class CODI(torch.nn.Module):
         if self.model_args.use_decoder:
             explain_loss_total = torch.as_tensor(explain_loss_total, device=loss.device, dtype=loss.dtype)
             loss += explain_loss_total
+
+        trajectory_loss = None
+        if latent_states:
+            trajectory_loss = self.trajectory_consistency_loss(torch.stack(latent_states))
+            trajectory_loss = self.training_args.trajectory_loss_factor * trajectory_loss
+            loss = loss + trajectory_loss
+
         # import pdb; pdb.set_trace()
         if ce_loss_total != 0:
             ce_loss_total = ce_loss_total.detach()
@@ -758,8 +811,16 @@ class CODI(torch.nn.Module):
                 explain_loss_total = explain_loss_total.detach()
         # print(f"{ce_loss_total=}, {distill_loss_total=}, {ref_ce_loss=}, {explain_loss_total}")
 
+        result = {
+            "loss": loss,
+            "logits": logits,
+            "ce_loss": ce_loss_total,
+            "distill_loss": distill_loss_total,
+            "ref_ce_loss": ref_ce_loss,
+        }
         if self.model_args.use_decoder:
-            return {"loss": loss, "logits": logits, "ce_loss": ce_loss_total, "distill_loss": distill_loss_total, "ref_ce_loss": ref_ce_loss, 'explain_loss': explain_loss_total}
-        else:
-            return {"loss": loss, "logits": logits, "ce_loss": ce_loss_total, "distill_loss": distill_loss_total, "ref_ce_loss": ref_ce_loss}
+            result["explain_loss"] = explain_loss_total
+        if trajectory_loss is not None:
+            result["trajectory_loss"] = trajectory_loss.detach()
+        return result
 
